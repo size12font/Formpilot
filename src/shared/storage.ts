@@ -49,25 +49,41 @@ export async function getProfile(): Promise<Profile | undefined> {
 }
 
 function qaProfileFallback(): Profile | undefined {
-  return __FORMPILOT_QA_PROFILE__ ? QA_PROFILE : undefined;
+  return typeof __FORMPILOT_QA_PROFILE__ !== "undefined" && __FORMPILOT_QA_PROFILE__
+    ? QA_PROFILE
+    : undefined;
 }
 
-export async function saveProfile(profile: Profile): Promise<void> {
-  const settings = await getSettings();
-  if (!settings.encryptionEnabled) {
-    await setLocal(PROFILE_KEY, profile);
+export async function saveProfile(
+  profile: Profile,
+  nextSettings?: Settings,
+  newPassphrase?: string
+): Promise<void> {
+  const currentSettings = await getSettings();
+  const settings = nextSettings ?? currentSettings;
+
+  if (settings.encryptionEnabled) {
+    const session = await chrome.storage.session.get(SESSION_PASSPHRASE_KEY);
+    const storedPassphrase = session[SESSION_PASSPHRASE_KEY];
+    const passphrase = newPassphrase || storedPassphrase;
+    if (typeof passphrase !== "string" || passphrase.length === 0) {
+      throw new Error("Profile encryption needs passphrase.");
+    }
+
+    const encrypted = await encryptJson(profile, passphrase);
+    await setLocal(ENCRYPTED_PROFILE_KEY, encrypted);
+    await decryptJson<Profile>(await requiredEncryptedProfile(), passphrase);
+    await saveSettings(settings);
+    await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+    await chrome.storage.local.remove(PROFILE_KEY);
     return;
   }
 
-  const session = await chrome.storage.session.get(SESSION_PASSPHRASE_KEY);
-  const passphrase = session[SESSION_PASSPHRASE_KEY];
-  if (typeof passphrase !== "string" || passphrase.length === 0) {
-    throw new Error("Profile encryption needs passphrase.");
-  }
-
-  const encrypted = await encryptJson(profile, passphrase);
-  await chrome.storage.local.set({ [ENCRYPTED_PROFILE_KEY]: encrypted });
-  await chrome.storage.local.remove(PROFILE_KEY);
+  await setLocal(PROFILE_KEY, profile);
+  if (!(await getLocal<Profile>(PROFILE_KEY))) throw new Error("Profile write failed.");
+  await saveSettings(settings);
+  await chrome.storage.local.remove(ENCRYPTED_PROFILE_KEY);
+  await chrome.storage.session.remove(SESSION_PASSPHRASE_KEY);
 }
 
 export async function getSettings(): Promise<Settings> {
@@ -78,6 +94,24 @@ export async function saveSettings(settings: Settings): Promise<void> {
   await setLocal(SETTINGS_KEY, settings);
 }
 
-export async function unlockProfile(passphrase: string): Promise<void> {
-  await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+export type UnlockResult =
+  | { ok: true; profile: Profile }
+  | { ok: false; reason: "missing-encrypted-profile" | "invalid-passphrase" };
+
+async function requiredEncryptedProfile(): Promise<EncryptedPayload> {
+  const encrypted = await getLocal<EncryptedPayload>(ENCRYPTED_PROFILE_KEY);
+  if (!encrypted) throw new Error("Encrypted profile missing.");
+  return encrypted;
+}
+
+export async function unlockProfile(passphrase: string): Promise<UnlockResult> {
+  const encrypted = await getLocal<EncryptedPayload>(ENCRYPTED_PROFILE_KEY);
+  if (!encrypted) return { ok: false, reason: "missing-encrypted-profile" };
+  try {
+    const profile = await decryptJson<Profile>(encrypted, passphrase);
+    await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+    return { ok: true, profile };
+  } catch {
+    return { ok: false, reason: "invalid-passphrase" };
+  }
 }
