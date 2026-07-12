@@ -4,7 +4,6 @@ import {
   getProfile,
   getSettings,
   saveProfile,
-  saveSettings,
   unlockProfile,
   type Settings
 } from "../shared/storage";
@@ -29,6 +28,8 @@ export function ProfileEditor() {
   const [passphrase, setPassphrase] = useState("");
   const [customJson, setCustomJson] = useState("[]");
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [locked, setLocked] = useState(false);
+  const [storedEncryptionEnabled, setStoredEncryptionEnabled] = useState(false);
 
   useEffect(() => {
     void Promise.all([getProfile(), getSettings()]).then(([storedProfile, storedSettings]) => {
@@ -37,6 +38,8 @@ export function ProfileEditor() {
         setCustomJson(JSON.stringify(storedProfile.custom, null, 2));
       }
       setSettings(storedSettings);
+      setStoredEncryptionEnabled(storedSettings.encryptionEnabled);
+      setLocked(storedSettings.encryptionEnabled && !storedProfile);
     });
   }, []);
 
@@ -127,13 +130,28 @@ export function ProfileEditor() {
     try {
       const parsedCustom = JSON.parse(customJson) as Profile["custom"];
       if (!Array.isArray(parsedCustom)) throw new Error("Custom fields must be an array.");
-      if (passphrase) await unlockProfile(passphrase);
-      await saveSettings(settings);
-      await saveProfile({ ...profile, custom: parsedCustom });
+      await saveProfile(
+        { ...profile, custom: parsedCustom },
+        settings,
+        settings.encryptionEnabled && !storedEncryptionEnabled ? passphrase : undefined
+      );
+      setStoredEncryptionEnabled(settings.encryptionEnabled);
       setSaveState("saved");
     } catch {
       setSaveState("error");
     }
+  };
+
+  const unlock = async () => {
+    const result = await unlockProfile(passphrase);
+    if (!result.ok) {
+      setSaveState("error");
+      return;
+    }
+    setProfile(result.profile);
+    setCustomJson(JSON.stringify(result.profile.custom ?? [], null, 2));
+    setLocked(false);
+    setSaveState("idle");
   };
 
   const exportJson = () => {
@@ -162,7 +180,7 @@ export function ProfileEditor() {
           <h1>FormPilot Profile</h1>
           <p>{completeness}% complete</p>
         </div>
-        <button type="button" onClick={persist} disabled={saveState === "saving"}>
+        <button type="button" onClick={persist} disabled={locked || saveState === "saving"}>
           {saveState === "saving" ? "Saving" : "Save"}
         </button>
       </header>
@@ -307,6 +325,7 @@ export function ProfileEditor() {
             Passphrase
             <input type="password" value={passphrase} onInput={(event) => setPassphrase(event.currentTarget.value)} />
           </label>
+          {locked ? <button type="button" onClick={() => void unlock()}>Unlock profile</button> : null}
           <label>
             <input
               type="checkbox"
