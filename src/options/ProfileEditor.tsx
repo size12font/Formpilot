@@ -8,6 +8,7 @@ import {
   type Settings
 } from "../shared/storage";
 import type { Profile } from "../shared/types";
+import { patchFirst } from "./profileArray";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -86,7 +87,11 @@ export function ProfileEditor() {
       ...current,
       contact: {
         ...current.contact,
-        emails: [{ ...email, value }]
+        emails: patchFirst(
+          current.contact.emails,
+          { label: "primary", value: "", primary: true },
+          { value }
+        )
       }
     }));
   };
@@ -96,7 +101,11 @@ export function ProfileEditor() {
       ...current,
       contact: {
         ...current.contact,
-        phones: [{ ...phone, ...patch }]
+        phones: patchFirst(
+          current.contact.phones,
+          { label: "mobile", countryCode: "+1", number: "", primary: true },
+          patch
+        )
       }
     }));
   };
@@ -104,7 +113,18 @@ export function ProfileEditor() {
   const updateAddress = (patch: Partial<typeof address>) => {
     setProfile((current) => ({
       ...current,
-      addresses: [{ ...address, ...patch }]
+      addresses: patchFirst(
+        current.addresses,
+        {
+          label: "home",
+          street: "",
+          city: "",
+          postalCode: "",
+          country: "US",
+          primary: true
+        },
+        patch
+      )
     }));
   };
 
