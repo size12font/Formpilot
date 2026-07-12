@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { extractAllFrames, frameContexts } from "@/background/frameCoordinator";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureFrameContexts, extractAllFrames, frameContexts } from "@/background/frameCoordinator";
 
 describe("frame coordinator", () => {
+  afterEach(() => vi.useRealTimers());
+
   beforeEach(() => {
     Object.assign(chrome, {
       runtime: {
@@ -58,6 +60,9 @@ describe("frame coordinator", () => {
           pageLang: "en",
           pageTitle: "Form"
         }))
+      },
+      scripting: {
+        executeScript: vi.fn()
       }
     });
   });
@@ -105,6 +110,78 @@ describe("frame coordinator", () => {
     await expect(frameContexts(7)).resolves.toEqual([
       expect.objectContaining({ documentId: "new-document", isTop: true })
     ]);
+  });
+
+  it("waits for a child context when the top context already exists", async () => {
+    vi.useFakeTimers();
+    const getContexts = chrome.runtime.getContexts as ReturnType<typeof vi.fn>;
+    const topContext = {
+      contextType: "TAB",
+      documentId: "top-document",
+      documentOrigin: "https://example.test",
+      documentUrl: "https://example.test/",
+      frameId: 0,
+      tabId: 7
+    };
+    const childContext = {
+      contextType: "TAB",
+      documentId: "late-child-document",
+      documentOrigin: "https://forms.test",
+      documentUrl: "https://forms.test/embed",
+      frameId: 4,
+      tabId: 7
+    };
+    getContexts.mockReset();
+    getContexts
+      .mockResolvedValueOnce([topContext])
+      .mockResolvedValueOnce([topContext])
+      .mockResolvedValueOnce([topContext, childContext]);
+    const executeScript = chrome.scripting.executeScript as ReturnType<typeof vi.fn>;
+    executeScript
+      .mockResolvedValueOnce([{ frameId: 0, result: 1 }])
+      .mockResolvedValueOnce([]);
+    (chrome.runtime.getManifest as ReturnType<typeof vi.fn>).mockReturnValue({
+      content_scripts: [{ js: ["content.js"] }]
+    });
+
+    const framesPromise = ensureFrameContexts(7);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getContexts).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+
+    await expect(framesPromise).resolves.toEqual([
+      expect.objectContaining({ documentId: "top-document", isTop: true }),
+      expect.objectContaining({ documentId: "late-child-document", isTop: false })
+    ]);
+    expect(executeScript).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops recovery after a bounded wait when a child context is inaccessible", async () => {
+    vi.useFakeTimers();
+    const topContext = {
+      contextType: "TAB",
+      documentId: "top-document",
+      documentOrigin: "https://example.test",
+      documentUrl: "https://example.test/",
+      frameId: 0,
+      tabId: 7
+    };
+    const getContexts = chrome.runtime.getContexts as ReturnType<typeof vi.fn>;
+    getContexts.mockResolvedValue([topContext]);
+    const executeScript = chrome.scripting.executeScript as ReturnType<typeof vi.fn>;
+    executeScript.mockResolvedValueOnce([{ frameId: 0, result: 1 }]).mockResolvedValue([]);
+    (chrome.runtime.getManifest as ReturnType<typeof vi.fn>).mockReturnValue({
+      content_scripts: [{ js: ["content.js"] }]
+    });
+
+    const framesPromise = ensureFrameContexts(7);
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    await expect(framesPromise).resolves.toEqual([
+      expect.objectContaining({ documentId: "top-document", isTop: true })
+    ]);
+    expect(executeScript).toHaveBeenCalledTimes(3);
+    expect(getContexts).toHaveBeenCalledTimes(31);
   });
 
   it("retries a late-loading document before classifying it empty", async () => {

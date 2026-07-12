@@ -95,6 +95,9 @@ export async function ensureFrameContexts(tabId: number): Promise<FrameRef[]> {
   const childCount = frames.filter((frame) => !frame.isTop).length;
   const needsRecovery = !top || iframeCount > childCount;
   if (!needsRecovery) return frames;
+  const recoveryComplete = (candidateFrames: FrameRef[]): boolean =>
+    candidateFrames.some((frame) => frame.isTop) &&
+    candidateFrames.filter((frame) => !frame.isTop).length >= iframeCount;
   for (let recoveryAttempt = 0; recoveryAttempt < 2; recoveryAttempt += 1) {
     try {
       await injectAllFrames(tabId);
@@ -104,7 +107,7 @@ export async function ensureFrameContexts(tabId: number): Promise<FrameRef[]> {
     for (let attempt = 0; attempt < 15; attempt += 1) {
       await wait(100);
       frames = await frameContexts(tabId);
-      if (frames.some((frame) => frame.isTop)) return frames;
+      if (recoveryComplete(frames)) return frames;
     }
   }
   return frames;
