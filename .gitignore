@@ -4,6 +4,7 @@ dist
 .output
 .DS_Store
 coverage
+test-results/
 *.log
 test-results/
 qa-results/browser-fixtures.json
