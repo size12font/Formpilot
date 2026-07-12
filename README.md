@@ -44,6 +44,6 @@ Keep the fixture server running while using Chrome Preview/Fill QA.
 
 ## Current verification
 
-`pnpm verify` passes: TypeScript compile, 14 unit tests, WXT production build.
+`pnpm verify` passes: TypeScript compile, Vitest unit/integration/characterization/QA suites, WXT production build, and deterministic Playwright fixture suites for extension flows and complex controls.
 
 Generated extension bundle has no `fetch()` or `XMLHttpRequest` outside source maps.
