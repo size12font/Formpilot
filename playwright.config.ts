@@ -5,7 +5,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
-  reporter: [["list"], ["json", { outputFile: "qa-results/browser-fixtures.json" }]],
+  reporter: [["list"], ["json", { outputFile: "test-results/browser-fixtures.json" }]],
   webServer: [
     {
       command: "node scripts/serve-fixtures.mjs --host=127.0.0.1 --port=8765",
