@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:browser:fixtures": "pnpm build:qa && playwright test -c playwright.config.ts tests/browser/extensionFlows.spec.ts tests/browser/complexControls.spec.ts",
     "test:watch": "vitest",
-    "verify": "pnpm compile && pnpm test && pnpm build"
+    "verify": "pnpm compile && pnpm test && pnpm build && pnpm test:browser:fixtures"
   },
   "dependencies": {
     "@vitejs/plugin-basic-ssl": "^2.1.0",
