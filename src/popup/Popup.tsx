@@ -21,6 +21,12 @@ export function Popup() {
     setBusy(true);
     setStatus("Reading page");
     try {
+      const profile = await getProfile();
+      if (!profile || flattenProfile(profile).length === 0) {
+        setStatus("Add profile first.");
+        await chrome.tabs.create({ url: chrome.runtime.getURL("/options.html") });
+        return;
+      }
       const response = (await chrome.runtime.sendMessage({
         kind: "REQUEST_FILL",
         ...(new URLSearchParams(location.search).get("tab")
@@ -31,7 +37,7 @@ export function Popup() {
       setDiagnostics(response.diagnostics);
       setRequestId(response.requestId);
       if (!response.ok && response.message === "Add profile first.") {
-        await chrome.runtime.openOptionsPage();
+        await chrome.tabs.create({ url: chrome.runtime.getURL("/options.html") });
       }
     } catch {
       setStatus("Cannot fill this page");
@@ -57,7 +63,7 @@ export function Popup() {
       <div class="meter" aria-label="Profile fields">
         <span style={{ width: `${Math.min(100, profileFields * 8)}%` }} />
       </div>
-      <button class="primary" type="button" onClick={fill} disabled={busy || profileFields === 0}>
+      <button class="primary" type="button" onClick={fill} disabled={busy}>
         {busy ? "Working" : "Fill this form"}
       </button>
     </main>

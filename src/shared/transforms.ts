@@ -158,7 +158,8 @@ export function transformProfileValue(
       ? countryCandidates(raw, pageLang)
       : [raw];
     const match = targets
-      .map((target) => bestFuzzyOption(target, options))
+      // Country aliases must match exactly: "CA" is a substring of "America".
+      .map((target) => bestFuzzyOption(target, options, profileKey.toLowerCase().includes("country") ? 1 : 0.75))
       .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null)
       .sort((left, right) => right.score - left.score)[0];
     if (match) {

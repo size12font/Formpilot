@@ -160,3 +160,49 @@ test("re-resolves controlled replacement fields", async ({ openTarget, extension
   await fillViaPopup(page, extensionId, tabId);
   await expect(page.locator("#reactive-email")).toHaveValue("avery.example@example.com");
 });
+
+test("fills below-fold formless controls and placeholder selects without submission", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `<main style="padding-top:2000px">
+      <label>Email<input id="email" autocomplete="email"></label>
+      <label>Country<select id="country" autocomplete="country">
+        <option value="placeholder">Choose…</option><option value="US">United States</option>
+      </select></label><input id="password" type="password"></main>`;
+  });
+  const before = page.url();
+  await fillViaPopup(page, extensionId, tabId);
+  await expect(page.locator("#email")).toHaveValue("avery.example@example.com");
+  await expect(page.locator("#country")).toHaveValue("US");
+  await expect(page.locator("#password")).toHaveValue("");
+  expect(page.url()).toBe(before);
+});
+
+test("fills a same-origin iframe form", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `<iframe title="same-origin" src="/fixtures/frames/child.html"></iframe>`;
+  });
+  await expect(page.frameLocator("iframe").locator("#child-email")).toBeVisible();
+  await fillViaPopup(page, extensionId, tabId);
+  await expect(page.frameLocator("iframe").locator("#child-email")).toHaveValue("avery.example@example.com");
+});
+
+test("opens profile settings from an empty-profile Fill button", async ({ context, extensionId }) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.evaluate(async () => {
+    await chrome.storage.local.set({ profile: {
+      version: 1, identity: { givenName: "", familyName: "" },
+      contact: { emails: [], phones: [] }, addresses: [], custom: []
+    } });
+  });
+  await popup.reload();
+  await expect(popup.locator("main")).toHaveAttribute("data-profile-fields", "0");
+  await expect(popup.getByRole("button", { name: "Fill this form" })).toBeEnabled();
+  const settingsPage = context.waitForEvent("page");
+  await popup.getByRole("button", { name: "Fill this form" }).click();
+  const settings = await settingsPage;
+  await settings.waitForURL(`chrome-extension://${extensionId}/options.html`);
+  await expect(popup.locator("p")).toHaveText("Add profile first.");
+});

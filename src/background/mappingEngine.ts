@@ -627,14 +627,16 @@ export async function createFillPlan(options: {
   });
   const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys);
 
+  const entries = options.fields.map((field, index) => {
+    const candidate = refinedCandidates[index] ?? candidateForField(field, profileKeys);
+    return entryFromCandidate(field, options.profile, options.pageLang, candidate);
+  });
+
   return {
     signature,
     createdAt: Date.now(),
     visionUsed,
-    entries: options.fields.map((field, index) => {
-      const candidate = refinedCandidates[index] ?? candidateForField(field, profileKeys);
-      return entryFromCandidate(field, options.profile, options.pageLang, candidate);
-    }),
+    entries,
     forms: [...new Map(options.fields.map((field) => {
       const key = field.formKey ?? "document";
       return [key, {
@@ -643,11 +645,13 @@ export async function createFillPlan(options: {
         fieldCount: options.fields.filter((candidate) => (candidate.formKey ?? "document") === key).length
       }] as const;
     })).values()],
-    selectedFormKey: selectDefaultForm(options.fields)
+    selectedFormKey: selectDefaultForm(options.fields, entries)
   };
 }
 
-function selectDefaultForm(fields: FieldDescriptor[]): string {
+function selectDefaultForm(fields: FieldDescriptor[], entries: FillPlanEntry[]): string {
+  const readyForms = new Set(entries.filter((entry) => entry.status === "ready")
+    .map((entry) => entry.formKey ?? "document"));
   const groups = new Map<string, { count: number; eligible: number; penalty: number }>();
   fields.forEach((field) => {
     const key = field.formKey ?? "document";
@@ -658,7 +662,7 @@ function selectDefaultForm(fields: FieldDescriptor[]): string {
     if (/\b(search|login|sign in|newsletter|subscribe|footer|header|navigation|nav)\b/i.test(text)) current.penalty += 8;
     groups.set(key, current);
   });
-  return [...groups.entries()].sort((a, b) =>
+  return [...groups.entries()].filter(([key]) => readyForms.size === 0 || readyForms.has(key)).sort((a, b) =>
     ((b[1].eligible * 10 + b[1].count) - b[1].penalty) -
     ((a[1].eligible * 10 + a[1].count) - a[1].penalty)
   )[0]?.[0] ?? "document";

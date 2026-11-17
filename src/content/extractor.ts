@@ -20,6 +20,12 @@ const CANDIDATE_SELECTOR = [
   "[role='textbox']"
 ].join(",");
 
+function isPlaceholderOption(option: HTMLOptionElement): boolean {
+  if (!option.value.trim()) return true;
+  const text = option.text.trim().replace(/^[\s–—-]+|[\s.…:–—-]+$/g, "").trim();
+  return !text || /^(?:please\s+)?(?:choose|select)(?:\s+(?:(?:a|an|your|the)\s+)?(?:option|country|state|region|one))?$/i.test(text);
+}
+
 const DEFAULT_FRAME: FrameRef = {
   frameId: 0,
   documentId: "local-document",
@@ -56,7 +62,9 @@ function safetySignals(element: Element): string[] {
   if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
     signals.push("clipped");
   }
-  if (rect.right < 0 || rect.bottom < 0 || rect.left > innerWidth || rect.top > innerHeight) {
+  // Rendered controls below the fold remain actionable. Negative document
+  // coordinates and horizontally displaced controls can still be honeypots.
+  if (rect.right + scrollX < 0 || rect.bottom + scrollY < 0 || rect.left > innerWidth) {
     signals.push("offscreen");
   }
   if (rect.width <= 0 || rect.height <= 0 || element.getClientRects().length === 0) {
@@ -109,7 +117,11 @@ function readValue(element: Element): string | undefined {
     }
     return element.value || undefined;
   }
-  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
+  if (element instanceof HTMLSelectElement) {
+    const selected = element.selectedOptions[0];
+    return !selected || isPlaceholderOption(selected) ? undefined : element.value || undefined;
+  }
+  if (element instanceof HTMLTextAreaElement) {
     return element.value || undefined;
   }
   if (element.getAttribute("contenteditable") === "true") {
@@ -134,7 +146,9 @@ function radioGroupElements(element: HTMLInputElement): HTMLInputElement[] {
 
 function optionsFor(element: Element): Array<{ value: string; text: string }> | undefined {
   if (element instanceof HTMLSelectElement) {
-    return Array.from(element.options).map((option) => ({
+    return Array.from(element.options).filter((option) =>
+      !option.disabled && !option.closest("optgroup[disabled]") && !isPlaceholderOption(option)
+    ).map((option) => ({
       value: option.value,
       text: option.text.trim()
     }));

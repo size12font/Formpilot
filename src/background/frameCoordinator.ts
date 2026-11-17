@@ -104,7 +104,8 @@ export async function ensureFrameContexts(tabId: number): Promise<FrameRef[]> {
     for (let attempt = 0; attempt < 15; attempt += 1) {
       await wait(100);
       frames = await frameContexts(tabId);
-      if (frames.some((frame) => frame.isTop)) return frames;
+      if (frames.some((frame) => frame.isTop) &&
+          frames.filter((frame) => !frame.isTop).length >= iframeCount) return frames;
     }
   }
   return frames;

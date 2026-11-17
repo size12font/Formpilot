@@ -84,6 +84,24 @@ describe("frame coordinator", () => {
     );
   });
 
+  it("waits for a delayed iframe context after the top frame is already registered", async () => {
+    const contexts = await chrome.runtime.getContexts({});
+    const getContexts = chrome.runtime.getContexts as ReturnType<typeof vi.fn>;
+    getContexts.mockResolvedValueOnce([contexts[0]])
+      .mockResolvedValueOnce([contexts[0]])
+      .mockResolvedValueOnce(contexts);
+    Object.assign(chrome, {
+      scripting: { executeScript: vi.fn(async () => [{ result: 1 }]) }
+    });
+    (chrome.runtime.getManifest as ReturnType<typeof vi.fn>).mockReturnValue({
+      content_scripts: [{ js: ["content.js"] }]
+    });
+    const extractions = await extractAllFrames(7, "delayed-child");
+    expect(extractions.map((item) => item.frame.documentId)).toEqual([
+      "top-document", "child-document"
+    ]);
+  });
+
   it("drops stale registry documents when runtime reports a new navigation", async () => {
     const { registerFrameContext } = await import("@/background/frameCoordinator");
     registerFrameContext({
