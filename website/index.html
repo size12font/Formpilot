@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#faf9f6" />
+    <meta
+      name="description"
+      content="Your name. Your address. The same details, again. FormPilot fills forms from your saved profile, with a preview before anything changes. Try the interactive demo."
+    />
+    <meta
+      property="og:title"
+      content="FormPilot. You've typed this all before."
+    />
+    <meta
+      property="og:description"
+      content="Save your details once. Preview, fill, and get on with your day. A little Chrome extension for a little less life admin."
+    />
+    <meta property="og:type" content="website" />
+    <title>FormPilot. A little less life admin.</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+    <link
+      rel="preload"
+      href="./assets/manrope-800.ttf"
+      as="font"
+      type="font/ttf"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="./assets/dm-sans-400.ttf"
+      as="font"
+      type="font/ttf"
+      crossorigin
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body id="top">
+    <svg
+      class="svg-library"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <symbol id="icon-arrow" viewBox="0 0 24 24">
+        <path d="M5 12h14m-6-6 6 6-6 6" />
+      </symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24">
+        <path d="m5 12 4 4L19 6" />
+      </symbol>
+      <symbol id="icon-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="3" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+      </symbol>
+      <symbol id="icon-spark" viewBox="0 0 24 24">
+        <path
+          d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6L12 3Z"
+        />
+      </symbol>
+      <symbol id="icon-reset" viewBox="0 0 24 24">
+        <path d="M4 10a8 8 0 1 1 .6 6M4 4v6h6" />
+      </symbol>
+      <symbol id="icon-contact" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="14" rx="3" />
+        <circle cx="9" cy="10" r="2" />
+        <path d="M6 16c0-3 6-3 6 0m3-6h3m-3 4h3" />
+      </symbol>
+      <symbol id="icon-box" viewBox="0 0 24 24">
+        <path
+          d="m12 3 9 5v9l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v9M7.5 5.5l9 5v4"
+        />
+      </symbol>
+      <symbol id="icon-work" viewBox="0 0 24 24">
+        <rect x="3" y="7" width="18" height="14" rx="3" />
+        <path d="M8 7V4h8v3M3 12c5 4 13 4 18 0m-9 1v3" />
+      </symbol>
+      <symbol id="icon-screen" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="14" rx="2" />
+        <path d="M8 21h8m-4-4v4m-5-10 3 3 6-6" />
+      </symbol>
+      <symbol id="icon-eye" viewBox="0 0 24 24">
+        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+    </svg>
+
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="nav-wrap">
+        <a class="brand" href="#top" aria-label="FormPilot home">
+          <span class="brand-mark" aria-hidden="true"
+            ><svg viewBox="0 0 32 32">
+              <path d="M8 23V9h17M8 16h12" />
+              <path d="m18 22 3 3 6-7" /></svg
+          ></span>
+          <span>formpilot<span class="brand-period">.</span></span>
+        </a>
+        <button
+          class="menu-toggle"
+          type="button"
+          aria-controls="site-nav"
+          aria-expanded="false"
+        >
+          Menu <span aria-hidden="true">+</span>
+        </button>
+        <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+          <a href="#how-it-works">How it works</a>
+          <a href="#privacy">Your privacy</a>
+          <a href="#questions">A few questions</a>
+        </nav>
+        <a class="button button-small button-ink nav-cta" href="#demo"
+          >Try the demo
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow" /></svg
+        ></a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-eyebrow enter">
+          <span class="status-dot"></span> A LITTLE LESS LIFE ADMIN
+        </div>
+        <h1 class="enter" id="hero-title">
+          You've typed this<br /><span class="hero-emphasis"
+            >all before.<svg
+              class="hero-underline"
+              viewBox="0 0 520 26"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M7 17C134 3 354 1 511 11M38 23C206 10 376 12 478 16"
+              /></svg></span
+          ><svg class="hero-asterisk" viewBox="0 0 70 70" aria-hidden="true">
+            <path d="m35 4 1 62M8 18l54 32M7 51l55-34" />
+          </svg>
+        </h1>
+        <p class="hero-description enter">
+          Your name. Your address. The same details, again.<br />FormPilot fills
+          them in, so you don't have to.
+        </p>
+        <div class="hero-actions enter">
+          <a class="button button-coral" href="#demo"
+            >See it in action
+            <svg class="icon" aria-hidden="true"><use href="#icon-arrow" /></svg
+          ></a>
+          <a class="text-link" href="#how-it-works"
+            >How it works <span aria-hidden="true">↗</span></a
+          >
+        </div>
+        <div class="hero-footnote enter">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="chrome-icon">
+            <circle cx="12" cy="12" r="9.5" />
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 8h8.5M8.6 14 4 6m10 9-5 6" />
+          </svg>
+          Made for Chrome <span class="footnote-divider">/</span> Your details
+          stay on your device
+        </div>
+      </section>
+
+      <section
+        class="demo-section section-wrap enter"
+        id="demo"
+        aria-labelledby="demo-title"
+      >
+        <div class="demo-intro">
+          <div>
+            <span class="section-kicker"
+              >THE SAME OLD FORM. A MUCH BETTER WAY.</span
+            >
+            <h2 id="demo-title" class="sr-only">
+              Try FormPilot on a sample form
+            </h2>
+          </div>
+          <span class="demo-annotation"
+            >Go on, give it a try
+            <svg viewBox="0 0 63 33" aria-hidden="true">
+              <path d="M2 6c23-9 49-4 50 23m-9-7 10 8 8-10" /></svg
+          ></span>
+        </div>
+
+        <div class="demo-shell" data-state="idle">
+          <div class="browser-bar" aria-hidden="true">
+            <span class="window-dots"><i></i><i></i><i></i></span>
+            <span class="browser-address"
+              ><svg class="icon"><use href="#icon-lock" /></svg
+              ><span id="browser-location"
+                >a-very-familiar-form / contact</span
+              ></span
+            >
+            <span class="browser-options">···</span>
+          </div>
+          <div class="demo-toolbar">
+            <div
+              class="form-tabs"
+              role="tablist"
+              aria-label="Choose a sample form"
+            >
+              <button
+                class="form-tab"
+                id="tab-contact"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="sample-panel"
+                data-form="contact"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="#icon-contact" /></svg
+                >Contact
+              </button>
+              <button
+                class="form-tab"
+                id="tab-delivery"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="sample-panel"
+                tabindex="-1"
+                data-form="delivery"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="#icon-box" /></svg
+                >Delivery
+              </button>
+              <button
+                class="form-tab"
+                id="tab-application"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="sample-panel"
+                tabindex="-1"
+                data-form="application"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="#icon-work" /></svg
+                >Application
+              </button>
+            </div>
+            <button
+              class="reset-button"
+              type="button"
+              id="reset-demo"
+              aria-label="Reset the demo"
+            >
+              <svg class="icon" aria-hidden="true">
+                <use href="#icon-reset" /></svg
+              ><span>Start over</span>
+            </button>
+          </div>
+          <div class="demo-body">
+            <div
+              class="sample-panel"
+              id="sample-panel"
+              role="tabpanel"
+              aria-labelledby="tab-contact"
+              tabindex="0"
+            >
+              <div class="sample-heading">
+                <span class="sample-symbol" aria-hidden="true"
+                  >hello<span>.</span></span
+                ><span class="sample-form-label">THE EVERYDAY FORM</span>
+              </div>
+              <h3 id="sample-title">Nice to meet you.</h3>
+              <p id="sample-description">
+                First, a few details. Sound familiar?
+              </p>
+              <form
+                class="sample-form"
+                id="sample-form"
+                autocomplete="off"
+                aria-label="Sample contact form"
+              >
+                <div id="sample-fields" class="field-grid"></div>
+                <div class="sample-form-footer">
+                  <span class="form-note"
+                    ><svg class="icon" aria-hidden="true">
+                      <use href="#icon-lock" /></svg
+                    >This is a demo. Nothing is sent.</span
+                  ><span class="sample-progress" id="sample-progress"
+                    >0 of 6 filled</span
+                  >
+                </div>
+              </form>
+            </div>
+            <aside class="pilot-panel" aria-label="FormPilot demo controls">
+              <div class="pilot-panel-heading">
+                <span class="mini-brand"
+                  ><span class="mini-mark" aria-hidden="true"
+                    >f<span>↗</span></span
+                  >formpilot.</span
+                ><span class="local-badge"><span></span> On your device</span>
+              </div>
+              <div id="pilot-content"></div>
+              <div class="pilot-actions">
+                <button
+                  class="button button-ink fill-button"
+                  type="button"
+                  id="fill-action"
+                >
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#icon-spark" /></svg
+                  ><span>Preview autofill</span
+                  ><svg class="icon button-end-icon" aria-hidden="true">
+                    <use href="#icon-arrow" />
+                  </svg>
+                </button>
+                <p class="pilot-footnote" id="pilot-footnote">
+                  A quick look before anything changes.
+                </p>
+              </div>
+            </aside>
+          </div>
+          <div class="demo-bottom">
+            <span
+              ><span class="tiny-check" aria-hidden="true">✓</span> You review.
+              FormPilot fills. You hit submit.</span
+            ><span class="demo-label">INTERACTIVE DEMO</span>
+          </div>
+        </div>
+        <p class="demo-caption">
+          Real inputs. Sample details. Try changing a field, too.
+        </p>
+        <p
+          class="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          id="demo-announcement"
+        ></p>
+        <noscript
+          ><p class="noscript-message">
+            Enable JavaScript to try the interactive demo. The rest of the page
+            works without it.
+          </p></noscript
+        >
+      </section>
+
+      <section
+        class="how-section section-wrap"
+        id="how-it-works"
+        aria-labelledby="how-title"
+      >
+        <div class="section-heading reveal">
+          <span class="section-kicker">LESS FILLING. MORE DOING.</span>
+          <h2 id="how-title">One little habit.<br />A lot less repetition.</h2>
+          <p>Set up your details once. Let FormPilot handle the encore.</p>
+        </div>
+        <div class="steps">
+          <article class="step reveal">
+            <div
+              class="step-illustration profile-illustration"
+              aria-hidden="true"
+            >
+              <span class="illustration-avatar">J</span>
+              <div>
+                <span class="illustration-line long"></span
+                ><span class="illustration-line short"></span>
+              </div>
+              <span class="illustration-check">✓</span>
+            </div>
+            <div class="step-heading">
+              <span class="step-number">01</span>
+              <h3>Tell it once.</h3>
+            </div>
+            <p>
+              Save the details you type all the time. Your name, contact info,
+              address, and more.
+            </p>
+          </article>
+          <article class="step reveal">
+            <div
+              class="step-illustration review-illustration"
+              aria-hidden="true"
+            >
+              <span class="review-example"
+                ><svg class="icon"><use href="#icon-check" /></svg
+                >jamie@example.com</span
+              ><span class="review-cursor"
+                ><svg viewBox="0 0 28 32"><path d="m4 2 18 17-10 1-4 9Z" /></svg
+              ></span>
+            </div>
+            <div class="step-heading">
+              <span class="step-number">02</span>
+              <h3>Take a quick look.</h3>
+            </div>
+            <p>
+              Open FormPilot on a form. Review the matches and change anything
+              before it fills.
+            </p>
+          </article>
+          <article class="step reveal">
+            <div class="step-illustration done-illustration" aria-hidden="true">
+              <span class="done-field"><i></i><b>✓</b></span
+              ><span class="done-field"><i></i><b>✓</b></span
+              ><span class="done-sticker">That's better.</span>
+            </div>
+            <div class="step-heading">
+              <span class="step-number">03</span>
+              <h3>Get on with your day.</h3>
+            </div>
+            <p>
+              Fill the fields in a click. You make the final check and decide
+              when to submit.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section
+        class="privacy-section section-wrap reveal"
+        id="privacy"
+        aria-labelledby="privacy-title"
+      >
+        <div class="privacy-copy">
+          <span class="section-kicker">YOUR BUSINESS STAYS YOURS.</span>
+          <h2 id="privacy-title">Personal stays<br /><span>personal.</span></h2>
+          <p>
+            Your profile lives in your browser. FormPilot matches and fills
+            locally, so your saved details don't need a trip to someone else's
+            server.
+          </p>
+          <a class="text-link" href="#privacy-answer"
+            >A little more on privacy
+            <svg class="icon" aria-hidden="true"><use href="#icon-arrow" /></svg
+          ></a>
+        </div>
+        <div class="privacy-details">
+          <div class="privacy-diagram" aria-hidden="true">
+            <div class="device-illustration">
+              <div class="device-screen">
+                <svg><use href="#icon-lock" /></svg>
+              </div>
+              <span>Your device</span>
+            </div>
+            <div class="local-path">
+              <span>stays right here</span
+              ><svg viewBox="0 0 128 28">
+                <path d="M2 14h118m-8-7 8 7-8 7" />
+              </svg>
+            </div>
+            <div class="form-illustration">
+              <div class="mini-form">
+                <span><i></i>✓</span><span><i></i>✓</span><span><i></i>✓</span>
+              </div>
+              <span>Your form</span>
+            </div>
+          </div>
+          <ul class="privacy-list">
+            <li>
+              <svg class="icon" aria-hidden="true">
+                <use href="#icon-check" /></svg
+              >Saved on your device
+            </li>
+            <li>
+              <svg class="icon" aria-hidden="true">
+                <use href="#icon-check" /></svg
+              >Passwords and payment fields skipped
+            </li>
+            <li>
+              <svg class="icon" aria-hidden="true">
+                <use href="#icon-check" /></svg
+              >Always your call to submit
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section
+        class="questions-section section-wrap"
+        id="questions"
+        aria-labelledby="questions-title"
+      >
+        <div class="questions-heading reveal">
+          <span class="section-kicker">FAIR QUESTIONS.</span>
+          <h2 id="questions-title">A few things<br />you might wonder.</h2>
+          <p>Small extension. No big mystery.</p>
+          <svg class="question-doodle" viewBox="0 0 92 94" aria-hidden="true">
+            <path
+              d="M21 27C21 4 74 2 74 29c0 18-30 17-29 37M45 81v3M11 56l-7 5M83 54l5 5"
+            />
+          </svg>
+        </div>
+        <div class="faq-list reveal">
+          <details name="faq">
+            <summary>
+              How is this different from browser autofill?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                FormPilot gives you a preview of the fields it found and the
+                details it plans to use. You can change a match, skip a field,
+                or leave it for later before you fill. It also uses labels and
+                context to match fields beyond a standard address form.
+              </p>
+            </div>
+          </details>
+          <details name="faq" id="privacy-answer">
+            <summary>
+              Where do my details go?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                Your saved profile stays in local browser storage. Matching
+                happens on your device. When you choose to fill a form, those
+                details are entered into that website, where the site's own
+                privacy policy applies. Optional profile encryption is available
+                in the extension settings.
+              </p>
+            </div>
+          </details>
+          <details name="faq">
+            <summary>
+              Will it ever submit a form for me?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                No. FormPilot fills the fields you approve. You review the
+                result and press the website's submit button yourself.
+                Passwords, payment details, and verification codes are skipped.
+              </p>
+            </div>
+          </details>
+          <details name="faq">
+            <summary>
+              Does it work on every form?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                It works with many common form fields, including text inputs,
+                dropdowns, and dates. Some custom controls and protected pages
+                won't work. You can correct a match or fill a field yourself
+                when needed.
+              </p>
+            </div>
+          </details>
+          <details name="faq">
+            <summary>
+              Which browser do I need?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                The extension is built for desktop Chrome 138 or later. Chrome's
+                built-in AI can help with matching where available. FormPilot
+                can also match common fields locally without it. You can try the
+                demo on this page in any modern browser.
+              </p>
+            </div>
+          </details>
+          <details name="faq">
+            <summary>
+              Is this demo using my real details?<span
+                class="faq-plus"
+                aria-hidden="true"
+              ></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                No. Jamie's details are sample data. The demo runs in this page,
+                doesn't read your extension profile, and doesn't send or save
+                anything you type. Start over or refresh to clear it.
+              </p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section
+        class="closing-section section-wrap reveal"
+        aria-labelledby="closing-title"
+      >
+        <svg class="closing-spark" viewBox="0 0 60 60" aria-hidden="true">
+          <path d="M30 2v56M6 16l48 28M6 44l48-28" /></svg
+        ><span class="section-kicker">A LITTLE HELP WITH THE BORING BITS.</span>
+        <h2 id="closing-title">
+          Less admin.<br />More <span>anything else.</span>
+        </h2>
+        <a class="button button-coral" href="#demo"
+          >Give it a go
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow" /></svg
+        ></a>
+        <p>No sign-up. Just try the demo.</p>
+      </section>
+    </main>
+
+    <footer class="site-footer section-wrap">
+      <a class="brand footer-brand" href="#top" aria-label="FormPilot home"
+        ><span class="brand-mark" aria-hidden="true"
+          ><svg viewBox="0 0 32 32">
+            <path d="M8 23V9h17M8 16h12" />
+            <path d="m18 22 3 3 6-7" /></svg></span
+        ><span>formpilot.</span></a
+      ><span>A little less life admin.</span
+      ><a class="back-to-top" href="#top"
+        >Back to top <span aria-hidden="true">↑</span></a
+      >
+    </footer>
+    <div class="toast" role="status" aria-live="polite" aria-atomic="true">
+      <span class="toast-check" aria-hidden="true">✓</span
+      ><span id="toast-message"></span>
+    </div>
+  </body>
+</html>

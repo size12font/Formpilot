@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Closed shadow dialog</title>
+</head>
+<body>
+  <h1>Checkout</h1>
+  <checkout-dialog></checkout-dialog>
+  <script>
+    const host = document.querySelector("checkout-dialog");
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `
+      <div role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <h2 id="dialog-title">Add address</h2>
+        <form>
+          <label for="first">First name</label>
+          <input id="first" autocomplete="given-name">
+          <label for="last">Last name</label>
+          <input id="last" autocomplete="family-name">
+          <label for="postal">Postal code</label>
+          <input id="postal" autocomplete="postal-code">
+        </form>
+      </div>
+    `;
+    window.readClosedDialog = () => ({
+      first: root.querySelector("#first").value,
+      last: root.querySelector("#last").value,
+      postal: root.querySelector("#postal").value
+    });
+  </script>
+</body>
+</html>

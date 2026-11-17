@@ -1,4 +1,5 @@
 import { nearestSectionHeading, nearestText, prepareTextIndex, resolveLabel } from "./labels";
+import { collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
 import type {
   ControlKind,
   FieldDescriptor,
@@ -123,7 +124,7 @@ function readValue(element: Element): string | undefined {
 
 function radioGroupElements(element: HTMLInputElement): HTMLInputElement[] {
   if (!element.name) return [element];
-  const owner: ParentNode = element.form ?? document;
+  const owner: ParentNode = element.form ?? domRootFor(element);
   return Array.from(
     owner.querySelectorAll<HTMLInputElement>(
       `input[type="radio"][name="${cssEscape(element.name)}"]`
@@ -139,9 +140,10 @@ function optionsFor(element: Element): Array<{ value: string; text: string }> | 
     }));
   }
   if (element instanceof HTMLInputElement && element.type === "radio") {
+    const root = domRootFor(element);
     return radioGroupElements(element).map((radio) => {
       const label = radio.id
-        ? document.querySelector(`label[for="${cssEscape(radio.id)}"]`)?.textContent
+        ? root.querySelector(`label[for="${cssEscape(radio.id)}"]`)?.textContent
         : radio.closest("label")?.textContent;
       return { value: radio.value, text: (label ?? radio.value).trim() };
     });
@@ -158,52 +160,54 @@ function optionsFor(element: Element): Array<{ value: string; text: string }> | 
 }
 
 function formRef(element: Element): FormRef {
+  const root = domRootFor(element);
+  const scope = domRootScope(root);
   const native =
     element instanceof HTMLInputElement ||
     element instanceof HTMLSelectElement ||
     element instanceof HTMLTextAreaElement
       ? element.form
       : element.closest("form");
-  if (native) return ownerRef(native, "form", document.querySelectorAll("form"));
+  if (native) return ownerRef(native, "form", root.querySelectorAll("form"), scope);
   const roleForm = element.closest("[role='form']");
-  if (roleForm) return ownerRef(roleForm, "role-form", document.querySelectorAll("[role='form']"));
+  if (roleForm) return ownerRef(roleForm, "role-form", root.querySelectorAll("[role='form']"), scope);
   const fieldset = element.closest("fieldset");
-  if (fieldset) return ownerRef(fieldset, "fieldset", document.querySelectorAll("fieldset"));
+  if (fieldset) return ownerRef(fieldset, "fieldset", root.querySelectorAll("fieldset"), scope);
   const section = element.closest("section,main,article");
-  if (section) return ownerRef(section, "section", document.querySelectorAll("section,main,article"));
-  return { key: "document", kind: "document", label: document.title || "Page" };
+  if (section) return ownerRef(section, "section", root.querySelectorAll("section,main,article"), scope);
+  return { key: `${scope}document`, kind: "document", label: document.title || "Page" };
 }
 
 function ownerRef(
   owner: Element,
   kind: FormRef["kind"],
-  owners: NodeListOf<Element>
+  owners: NodeListOf<Element>,
+  scope: string
 ): FormRef {
   const index = Array.from(owners).indexOf(owner);
   const name = owner.getAttribute("name") || owner.id;
   const label =
     owner.getAttribute("aria-label") ||
     (owner.getAttribute("aria-labelledby")
-      ? document.getElementById(owner.getAttribute("aria-labelledby")!)?.textContent?.trim()
+      ? domRootFor(owner).getElementById(owner.getAttribute("aria-labelledby")!)?.textContent?.trim()
       : undefined) ||
     owner.querySelector("legend,h1,h2,h3")?.textContent?.trim();
   return {
-    key: `${kind}:${name || Math.max(index, 0)}`,
+    key: `${scope}${kind}:${name || Math.max(index, 0)}`,
     kind,
     ...(label ? { label } : {})
   };
 }
 
-function collectRoots(root: Document | ShadowRoot): Array<Document | ShadowRoot> {
-  const roots: Array<Document | ShadowRoot> = [root];
-  root.querySelectorAll("*").forEach((element) => {
-    if (element.shadowRoot) roots.push(...collectRoots(element.shadowRoot));
-  });
-  return roots;
+function extractionRoots(): DomRoot[] {
+  return collectDomRoots(
+    document,
+    (host) => !host.matches("[data-formpilot-overlay='true']")
+  );
 }
 
 function candidateElements(): Element[] {
-  return collectRoots(document).flatMap((root) => Array.from(root.querySelectorAll(CANDIDATE_SELECTOR)));
+  return extractionRoots().flatMap((root) => Array.from(root.querySelectorAll(CANDIDATE_SELECTOR)));
 }
 
 function locatorMatches(element: Element, locator: FieldLocator): boolean {
@@ -318,11 +322,12 @@ export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[
   const fields: FieldDescriptor[] = [];
   elementByFieldId.clear();
   descriptorByFieldId.clear();
-  prepareTextIndex();
+  const roots = extractionRoots();
+  prepareTextIndex(roots);
   const seenRadioGroups = new Set<string>();
   const occurrences = new Map<string, number>();
 
-  for (const root of collectRoots(document)) {
+  for (const root of roots) {
     root.querySelectorAll(CANDIDATE_SELECTOR).forEach((element) => {
       if (element instanceof HTMLInputElement && element.type === "radio" && element.name) {
         const groupKey = `${formRef(element).key}:${element.name}`;

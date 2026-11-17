@@ -8,6 +8,9 @@ Object.defineProperty(globalThis, "crypto", {
 
 Object.defineProperty(globalThis, "chrome", {
   value: {
+    dom: {
+      openOrClosedShadowRoot: vi.fn((element: HTMLElement) => element.shadowRoot)
+    },
     storage: {
       local: {
         get: vi.fn(async () => ({})),

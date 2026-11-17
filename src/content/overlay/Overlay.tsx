@@ -261,7 +261,14 @@ const STYLE = `
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   .fp-primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 700; }
   .fp-icon { width: 28px; height: 28px; padding: 0; }
-  .fp-rows { overflow: auto; padding: 8px; display: grid; gap: 8px; }
+  .fp-rows {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px;
+    display: grid;
+    gap: 8px;
+  }
   .fp-row { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; display: grid; gap: 7px; }
   .fp-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; font-weight: 650; }
   .fp-check span { min-width: 0; overflow-wrap: anywhere; }

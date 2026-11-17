@@ -1,3 +1,5 @@
+import { domRootFor, type DomRoot } from "./domRoots";
+
 function cleanText(value: string | null | undefined, limit = 160): string {
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
@@ -17,25 +19,26 @@ interface IndexedText {
   text: string;
   parent: HTMLElement;
   rect: DOMRect;
+  root: DomRoot;
 }
 
 let indexedText: IndexedText[] | null = null;
 
-export function prepareTextIndex(): void {
+export function prepareTextIndex(roots: DomRoot[] = [document]): void {
   const next: IndexedText[] = [];
-  if (!document.body) {
-    indexedText = next;
-    return;
-  }
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    const text = cleanText(node.textContent, 80);
-    const parent = node.parentElement;
-    if (text && parent && parent.offsetParent !== null) {
-      next.push({ text, parent, rect: parent.getBoundingClientRect() });
+  for (const root of roots) {
+    const target = root instanceof Document ? root.body : root;
+    if (!target) continue;
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const text = cleanText(node.textContent, 80);
+      const parent = node.parentElement;
+      if (text && parent && parent.getClientRects().length > 0) {
+        next.push({ text, parent, rect: parent.getBoundingClientRect(), root });
+      }
+      node = walker.nextNode();
     }
-    node = walker.nextNode();
   }
   indexedText = next;
 }
@@ -82,11 +85,13 @@ export function resolveLabel(element: Element, root: Document | ShadowRoot): str
 
 export function nearestText(element: Element, maxDistance = 200): string {
   const rect = element.getBoundingClientRect();
+  const root = domRootFor(element);
   let best: { text: string; distance: number } | null = null;
   if (!indexedText) prepareTextIndex();
 
   for (const candidate of indexedText ?? []) {
     const { text, parent, rect: labelRect } = candidate;
+    if (candidate.root !== root) continue;
     if (!element.contains(parent)) {
       const dx =
         labelRect.right <= rect.left

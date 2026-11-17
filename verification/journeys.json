@@ -1,0 +1,67 @@
+{
+  "project": "Formpilot",
+  "scope": "The command runs retained extension journeys against local synthetic fixture forms.",
+  "existing_coverage": "Retained Playwright fixture flows already cover preview/fill, cross-origin frames, protected controls, long previews, and controlled fields.",
+  "limitations": [
+    "No public form is submitted.",
+    "This verifies the local fixture flows, not every third-party website."
+  ],
+  "setup": [
+    {
+      "id": "build",
+      "name": "Build the QA extension",
+      "command": [
+        "pnpm",
+        "build:qa"
+      ],
+      "level": "integration"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "preview-fill",
+      "name": "Preview and fill a plain form through the extension popup",
+      "command": [
+        "node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "--config",
+        "verification/playwright.config.ts",
+        "--grep",
+        "fills plain fixture through popup and background routing"
+      ],
+      "level": "extension browser",
+      "success_pattern": "1 passed"
+    },
+    {
+      "id": "frames",
+      "name": "Fill top and cross-origin frames without collisions",
+      "command": [
+        "node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "--config",
+        "verification/playwright.config.ts",
+        "--grep",
+        "fills top and cross-origin child frames without collisions"
+      ],
+      "level": "extension browser",
+      "success_pattern": "1 passed"
+    },
+    {
+      "id": "protected",
+      "name": "Leave policy-protected controls unchanged",
+      "command": [
+        "node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "--config",
+        "verification/playwright.config.ts",
+        "--grep",
+        "keeps policy-protected controls unchanged"
+      ],
+      "level": "extension browser",
+      "success_pattern": "1 passed"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { resolveFieldElement } from "./extractor";
+import { domRootFor } from "./domRoots";
 import type {
   FillPlanEntry,
   VerifyCheckpoint,
@@ -13,7 +14,7 @@ function readValue(element: Element): string {
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox") return element.checked ? element.value || "true" : "";
     if (element.type === "radio") {
-      const owner: ParentNode = element.form ?? document;
+      const owner: ParentNode = element.form ?? domRootFor(element);
       const checked = element.name
         ? owner.querySelector<HTMLInputElement>(
             `input[type="radio"][name="${cssEscape(element.name)}"]:checked`
@@ -61,11 +62,12 @@ function semanticallyEqual(entry: FillPlanEntry, actual: string): boolean {
 }
 
 function errorText(element: Element): string | undefined {
+  const root = domRootFor(element);
   const ids = [element.getAttribute("aria-errormessage"), element.getAttribute("aria-describedby")]
     .filter((value): value is string => Boolean(value))
     .flatMap((value) => value.split(/\s+/));
   const text = ids
-    .map((id) => document.getElementById(id)?.textContent?.trim())
+    .map((id) => root.getElementById(id)?.textContent?.trim())
     .filter((value): value is string => Boolean(value))
     .join(" ");
   return text || undefined;

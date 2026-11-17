@@ -1,4 +1,5 @@
 import { descriptorForFieldId, resolveFieldElement } from "./extractor";
+import { domRootFor } from "./domRoots";
 import { bestFuzzyOption } from "../shared/fuzzy";
 import { safetyDecision } from "../shared/safety";
 import type { FillPlanEntry } from "../shared/types";
@@ -91,7 +92,8 @@ function fillSelect(element: HTMLSelectElement, entry: FillPlanEntry): void {
 }
 
 function fillRadioGroup(element: HTMLInputElement, entry: FillPlanEntry): void {
-  const owner: ParentNode = element.form ?? document;
+  const root = domRootFor(element);
+  const owner: ParentNode = element.form ?? root;
   const radios = element.name
     ? Array.from(
         owner.querySelectorAll<HTMLInputElement>(
@@ -105,7 +107,7 @@ function fillRadioGroup(element: HTMLInputElement, entry: FillPlanEntry): void {
       value: radio.value,
       text:
         (radio.id
-          ? document.querySelector(`label[for="${cssEscape(radio.id)}"]`)?.textContent
+          ? root.querySelector(`label[for="${cssEscape(radio.id)}"]`)?.textContent
           : radio.closest("label")?.textContent)?.trim() ?? radio.value,
       radio
     }))
@@ -133,9 +135,10 @@ function fillContentEditable(element: HTMLElement, value: string): void {
 }
 
 function optionRoot(element: HTMLElement): ParentNode {
+  const root = domRootFor(element);
   const ownerId = element.getAttribute("aria-controls") ?? element.getAttribute("aria-owns");
-  if (ownerId) return document.getElementById(ownerId) ?? element.closest("form") ?? document;
-  return element.closest("[role='form'],form,fieldset,section") ?? document;
+  if (ownerId) return root.getElementById(ownerId) ?? element.closest("form") ?? root;
+  return element.closest("[role='form'],form,fieldset,section") ?? root;
 }
 
 function optionsWithin(root: ParentNode): HTMLElement[] {

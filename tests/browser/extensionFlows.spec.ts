@@ -60,6 +60,71 @@ test("fills plain fixture through popup and background routing", async ({
   await expect(page.locator("[data-formpilot-overlay='true']")).toHaveCount(1);
 });
 
+test("keeps Fill action visible and clickable for long previews", async ({
+  openTarget,
+  extensionId
+}) => {
+  const { page, tabId } = await openTarget(
+    "http://127.0.0.1:8765/fixtures/plain/contact.html"
+  );
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <form>
+        <label for="first">First name</label>
+        <input id="first" autocomplete="given-name" />
+        <label for="last">Last name</label>
+        <input id="last" autocomplete="family-name" />
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" />
+      </form>
+    `;
+    const form = document.querySelector("form")!;
+    for (let index = 0; index < 40; index += 1) {
+      const label = document.createElement("label");
+      label.textContent = `Extra email ${index + 1}`;
+      const input = document.createElement("input");
+      input.type = "email";
+      input.name = `extra-email-${index + 1}`;
+      label.append(input);
+      form.append(label);
+    }
+  });
+
+  const popup = await page.context().newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await expect(popup.locator("p")).toHaveText("Preview ready.");
+  await popup.close();
+  await expect(page.locator("[data-formpilot-overlay='true']")).toHaveCount(1);
+
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  const fillButton = nodes.find(
+    (node) =>
+      node.role?.value === "button" &&
+      typeof node.name?.value === "string" &&
+      node.name.value.startsWith("Fill (")
+  );
+  const backendNodeId = fillButton?.backendDOMNodeId;
+  if (backendNodeId === undefined) throw new Error("Fill button missing from accessibility tree");
+
+  const { model } = await cdp.send("DOM.getBoxModel", {
+    backendNodeId
+  });
+  const xs = model.border.filter((_, index) => index % 2 === 0);
+  const ys = model.border.filter((_, index) => index % 2 === 1);
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+  expect(Math.max(...ys)).toBeLessThanOrEqual(viewport!.height);
+
+  await page.mouse.click(
+    (Math.min(...xs) + Math.max(...xs)) / 2,
+    (Math.min(...ys) + Math.max(...ys)) / 2
+  );
+  await expect(page.locator("#email")).toHaveValue("avery.example@example.com");
+});
+
 test("fills top and cross-origin child frames without collisions", async ({
   openTarget,
   extensionId
