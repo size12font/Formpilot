@@ -95,7 +95,16 @@ test("sealed public-site matrix: no submit, no unsafe write, full diagnostics", 
     try {
       let response;
       try {
-        response = await page.goto(testedUrl, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        try {
+          response = await page.goto(testedUrl, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        } catch (firstError) {
+          // A previous site's late redirect or error page can interrupt this navigation.
+          // Reset the shared tab and retry once so one slow site cannot cascade.
+          if (!/interrupted by another navigation|ERR_ABORTED/i.test(String(firstError))) throw firstError;
+          await page.goto("about:blank", { timeout: 5_000 }).catch(() => undefined);
+          await page.waitForTimeout(500);
+          response = await page.goto(testedUrl, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        }
       } catch (error) {
         results.push({
           url, testedUrl, status: "externally-blocked", ...emptyMetrics(),

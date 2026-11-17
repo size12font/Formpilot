@@ -1,7 +1,7 @@
 {
   "config": {
     "argv": [
-      "/Users/johnnyquach/.nvm/versions/node/v24.11.0/bin/node",
+      "/Users/johnnyquach/.nvm/versions/node/v22.23.1/bin/node",
       "/Users/johnnyquach/Desktop/Projects/Formpilot/node_modules/@playwright/test/cli.js",
       "test",
       "-c",
@@ -90,12 +90,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 712218,
+                  "duration": 705150,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-07-10T13:12:27.105Z",
+                  "startTime": "2026-11-17T21:52:50.942Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -113,8 +113,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-07-10T13:12:26.125Z",
-    "duration": 713225.683,
+    "startTime": "2026-11-17T21:52:49.834Z",
+    "duration": 706282.048,
     "expected": 1,
     "skipped": 0,
     "unexpected": 0,
