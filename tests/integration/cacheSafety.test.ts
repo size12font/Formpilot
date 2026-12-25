@@ -87,6 +87,42 @@ describe("cache v2", () => {
     ]);
   });
 
+  it("checks older verified guesses against today's rules and preserves deliberate corrections", async () => {
+    const fields = ["Reference", "Office"].map((label, i) => ({
+      ...field, label, type: "text", id: String(i), name: "question", occurrence: i
+    }));
+    const options = { fields, profile: QA_PROFILE, url: "https://example.test/contact", pageLang: "en", pageTitle: "" };
+    const signature = await formSignature(options.url, fields);
+    await saveMappings(signature, fields, [
+      { fieldId: "0", profileKey: "documents.taxId", transform: "none" }
+    ], "verified-auto");
+    await saveMappings(signature, fields, [
+      { fieldId: "1", profileKey: "work.company", transform: "none" }
+    ]);
+    expect((await createFillPlan(options)).entries.map((row) => row.value)).toEqual(["", "Example Labs"]);
+  });
+
+  it("only asks the on-device model about unmatched fields in a partially remembered form", async () => {
+    const fields = [field, { ...field, id: "department", name: "team", type: "text", label: "Department" }];
+    const options = { fields, profile: QA_PROFILE, url: "https://example.test/contact", pageLang: "en", pageTitle: "" };
+    const signature = await formSignature(options.url, fields);
+    await saveMappings(signature, fields, [entry]);
+    const prompt = vi.fn(async (_input: string) => [
+      { fieldId: "department", profileKey: "custom.department", confidence: 1 }
+    ]);
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available", create: async () => ({ prompt })
+    });
+    try {
+      const plan = await createFillPlan(options);
+      expect(plan.entries.map((row) => row.value)).toEqual([entry.value, "Quality Assurance"]);
+      expect(JSON.parse(prompt.mock.calls[0]![0]).fields.map((item: FieldDescriptor) => item.id))
+        .toEqual(["department"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects a save if its request expired while waiting for the profile lock", async () => {
     await expect(saveMappings("signature", [field], [
       { fieldId: "email", profileKey: "custom.department", transform: "none" }

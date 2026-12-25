@@ -44,7 +44,7 @@ export async function getCachedMappings(
   signature: string,
   fields: FieldDescriptor[],
   automaticKeys?: string[]
-): Promise<MappingCandidate[] | null> {
+): Promise<Array<MappingCandidate & { manual: boolean }> | null> {
   const cache = await readCache().catch(() => []);
   const entry = cache.find((item) => item.signature === signature);
   if (!entry) return null;
@@ -62,6 +62,7 @@ export async function getCachedMappings(
       fieldId: field.id,
       profileKey: mapping.profileKey,
       transform: mapping.transform,
+      manual: mapping.source === "manual",
       confidence: 1
     }];
   });

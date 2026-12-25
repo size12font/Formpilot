@@ -555,30 +555,29 @@ export async function createFillPlan(options: {
   const signature = await formSignature(options.url, options.fields, options);
   const keys = automaticKeys(options.profile);
   const profileKeys = [...keys.values()];
-  const cachedCandidates = await getCachedMappings(signature, options.fields, profileKeys);
-  const { candidates, visionUsed } = cachedCandidates
-    ? { candidates: [], visionUsed: false }
-    : await promptCandidates(
-        options.fields,
-        profileKeys,
-        {
-          locale: navigator.language,
-          pageLang: options.pageLang,
-          pageTitle: options.pageTitle
-        },
-        options.screenshot
-      );
-  const suggestions = new Map(candidates.map((item) => [item.fieldId, item]));
-  const resolvedCandidates = options.fields.map((field) =>
-    candidateForField(field, keys, suggestions.get(field.id))
+  const cached = await getCachedMappings(signature, options.fields, profileKeys);
+  const saved = new Map(cached?.map((item) => [item.fieldId, item]));
+  const { candidates, visionUsed } = await promptCandidates(
+    options.fields.filter((field) => !saved.has(field.id)),
+    profileKeys,
+    { locale: navigator.language, pageLang: options.pageLang, pageTitle: options.pageTitle },
+    options.screenshot
   );
+  const suggestions = new Map(candidates.map((item) => [item.fieldId, item]));
+  // A site accepting a value does not establish that the guess was correct.
+  // Apply the same local checks to earlier automatic matches and model output.
+  const resolvedCandidates = options.fields.map((field) => {
+    const previous = saved.get(field.id);
+    const suggestion = previous?.manual ? undefined : previous ?? suggestions.get(field.id);
+    return candidateForField(field, keys, suggestion);
+  });
   const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys, options.profile);
 
   // Saved corrections come from a reviewed preview. Do not reinterpret them
   // as guesses about a neighbouring address or phone number.
-  const saved = new Map(cachedCandidates?.map((item) => [item.fieldId, item]));
   const entries = options.fields.map((field, index) => {
-    const candidate = saved.get(field.id) ?? refinedCandidates[index]!;
+    const previous = saved.get(field.id);
+    const candidate = previous?.manual ? previous : refinedCandidates[index]!;
     return entryFromCandidate(field, options.profile, options.pageLang, candidate);
   });
 
