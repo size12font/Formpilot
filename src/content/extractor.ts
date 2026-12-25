@@ -192,7 +192,8 @@ export function ariaOptions(element: HTMLElement) {
   return Array.from(owner.querySelectorAll<HTMLElement>(selector))
     .filter((option) =>
       option.closest("[role='radiogroup'],[role='listbox'],[role='combobox']") === owner &&
-      !option.matches("input,select,textarea") &&
+      !option.matches("input,select,textarea,[contenteditable],[role='textbox']") &&
+      !option.querySelector("input,select,textarea,[contenteditable],[role='textbox']") &&
       isInteractable(option) && isVisible(option) && safeActivation(option)
     )
     .map((option) => ({
@@ -323,7 +324,8 @@ function descriptorFor(
   element: Element,
   root: Document | ShadowRoot,
   frame: FrameRef,
-  occurrence: number
+  occurrence: number,
+  textIndex: ReturnType<typeof prepareTextIndex>
 ): FieldDescriptor | null {
   if (!isVisible(element) || !isInteractable(element)) return null;
   const form = formRef(element);
@@ -345,6 +347,7 @@ function descriptorFor(
     ...(type ? { type } : {})
   };
   const options = optionsFor(element);
+  const nearbyText = nearestText(element, textIndex);
   const descriptor: FieldDescriptor = {
     id,
     frameId: frame.frameId,
@@ -362,8 +365,8 @@ function descriptorFor(
     controlKind: controlKind(element),
     safetySignals: ["visible"],
     tag: element.tagName.toLowerCase(),
-    label: resolveLabel(element, root),
-    nearbyText: nearestText(element).slice(0, 80),
+    label: resolveLabel(element, root, nearbyText),
+    nearbyText,
     sectionHeading: nearestSectionHeading(element),
     bbox: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     ...(type ? { type } : {}),
@@ -404,11 +407,11 @@ export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[
   const fields: FieldDescriptor[] = [];
   clearExtractedFields();
   const roots = extractionRoots();
-  prepareTextIndex(roots);
   const seenRadioGroups = new Set<string>();
   const occurrences = new Map<string, number>();
 
   for (const root of roots) {
+    const textIndex = prepareTextIndex(root);
     const ownedMenus = new Set(
       Array.from(root.querySelectorAll("[role='combobox']"), optionRoot)
     );
@@ -430,7 +433,7 @@ export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[
       ].join("~");
       const occurrence = occurrences.get(fingerprint) ?? 0;
       occurrences.set(fingerprint, occurrence + 1);
-      const descriptor = descriptorFor(element, root, frame, occurrence);
+      const descriptor = descriptorFor(element, root, frame, occurrence, textIndex);
       if (descriptor) {
         if (groupKey) seenRadioGroups.add(groupKey);
         fields.push(descriptor);

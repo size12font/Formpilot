@@ -78,6 +78,36 @@ describe("the identity of a previewed field", () => {
     expect(input.value).toBe("");
   });
 
+  it("rechecks nearby text when an unlabelled wizard field is repurposed", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = '<span>First name</span><input name="answer">';
+    const field = extractFields()[0]!;
+    expect(field.label).toBe("First name");
+    const input = root.querySelector("input")!;
+    input.onfocus = () => { root.querySelector("span")!.textContent = "Card number"; };
+    expect((await fillEntry(preview(field), direct)).status).toBe("blocked");
+    expect(input.value).toBe("");
+  });
+
+  it("checks every associated label before writing", async () => {
+    document.body.innerHTML = '<label for="first">Name</label><input id="first">';
+    const entry = preview(extractFields()[0]!);
+    document.body.insertAdjacentHTML("beforeend", '<label for="first">Name on card</label>');
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("input")!.value).toBe("");
+  });
+
+  it("excludes text referenced inside an editable field from metadata", () => {
+    document.body.innerHTML = `
+      <div contenteditable="true"><span id="description">synthetic-editor</span></div>
+      <input aria-labelledby="description">
+      <div role="listbox" aria-label="Choice">
+        <div role="option">Other <span contenteditable="true">synthetic-other</span></div>
+      </div>`;
+    expect(JSON.stringify(extractFields())).not.toContain("synthetic-");
+  });
+
   it("keeps editable contents out of form headings and radio option labels", () => {
     document.body.innerHTML = `
       <form><h2>Contact <textarea>synthetic-heading</textarea></h2>

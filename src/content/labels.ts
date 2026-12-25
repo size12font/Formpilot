@@ -4,16 +4,11 @@ function cleanText(value: string | null | undefined, limit = 160): string {
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
-function cssEscape(value: string): string {
-  if (globalThis.CSS?.escape) return globalThis.CSS.escape(value);
-  return value.replace(/["\\#.;:[\]()]/g, "\\$&");
-}
-
 // Editable contents must not become labels or context for nearby fields.
 const CONTROL_TEXT = "input,select,textarea,button,[contenteditable],[role='textbox'],[role='combobox'],[role='listbox']";
 
 export function elementText(element: Element | null): string {
-  if (!element || element.matches(CONTROL_TEXT)) return "";
+  if (!element || element.closest(CONTROL_TEXT)) return "";
   const clone = element.cloneNode(true) as Element;
   clone.querySelectorAll(CONTROL_TEXT).forEach((node) => node.remove());
   return cleanText(clone.textContent);
@@ -23,28 +18,25 @@ interface IndexedText {
   text: string;
   parent: HTMLElement;
   rect: DOMRect;
-  root: DomRoot;
 }
 
-let indexedText: IndexedText[] | null = null;
-
-export function prepareTextIndex(roots: DomRoot[] = [document]): void {
+// Share layout reads only within a single scan of a single root. A later
+// wizard step can replace nearby text without touching the input itself.
+export function prepareTextIndex(root: DomRoot): IndexedText[] {
   const next: IndexedText[] = [];
-  for (const root of roots) {
-    const target = root instanceof Document ? root.body : root;
-    if (!target) continue;
-    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-    let node: Node | null = walker.nextNode();
-    while (node) {
-      const text = cleanText(node.textContent, 80);
-      const parent = node.parentElement;
-      if (text && parent && !parent.closest(CONTROL_TEXT) && parent.getClientRects().length > 0) {
-        next.push({ text, parent, rect: parent.getBoundingClientRect(), root });
-      }
-      node = walker.nextNode();
+  const target = root instanceof Document ? root.body : root;
+  if (!target) return next;
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  let node: Node | null = walker.nextNode();
+  while (node) {
+    const text = cleanText(node.textContent, 80);
+    const parent = node.parentElement;
+    if (text && parent && !parent.closest(CONTROL_TEXT) && parent.getClientRects().length > 0) {
+      next.push({ text, parent, rect: parent.getBoundingClientRect() });
     }
+    node = walker.nextNode();
   }
-  indexedText = next;
+  return next;
 }
 
 function textByIds(ids: string, root: Document | ShadowRoot): string {
@@ -56,36 +48,46 @@ function textByIds(ids: string, root: Document | ShadowRoot): string {
   return elements.map(elementText).filter(Boolean).join(" ");
 }
 
-export function resolveLabel(element: Element, root: Document | ShadowRoot): string | null {
-  const domId = element.getAttribute("id");
-  const explicit = domId ? root.querySelector(`label[for="${cssEscape(domId)}"]`) : null;
-  const native = elementText(explicit) || elementText(element.closest("label"));
+function nativeLabels(element: Element, root: DomRoot): string[] {
+  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ||
+      element instanceof HTMLSelectElement || element instanceof HTMLButtonElement) {
+    return Array.from(element.labels ?? [], elementText);
+  }
+  // Custom controls may use label[for] without a native labels collection.
+  const labels = [elementText(element.closest("label"))];
+  if (element.id) {
+    root.querySelectorAll<HTMLLabelElement>("label[for]").forEach((label) => {
+      if (label.htmlFor === element.id) labels.push(elementText(label));
+    });
+  }
+  return labels;
+}
+
+export function resolveLabel(element: Element, root: DomRoot, nearbyText?: string): string | null {
+  const native = nativeLabels(element, root);
   const labelledBy = element.getAttribute("aria-labelledby");
   const referenced = labelledBy ? cleanText(textByIds(labelledBy, root)) : "";
   const aria = cleanText(element.getAttribute("aria-label"));
   // A visible label must not mask a conflicting accessible name, or vice versa.
-  const labels = [...new Set([native, referenced, aria].filter(Boolean))];
+  const labels = [...new Set([...native, referenced, aria].filter(Boolean))];
   if (labels.length) return labels.join(" / ");
 
   const placeholder = cleanText(element.getAttribute("placeholder"));
   if (placeholder) return placeholder;
 
-  const nearby = nearestText(element);
+  const nearby = nearbyText ?? nearestText(element);
   if (nearby) return nearby;
 
   const title = cleanText(element.getAttribute("title"));
   return title || null;
 }
 
-export function nearestText(element: Element, maxDistance = 200): string {
+export function nearestText(element: Element, index = prepareTextIndex(domRootFor(element))): string {
   const rect = element.getBoundingClientRect();
-  const root = domRootFor(element);
   let best: { text: string; distance: number } | null = null;
-  if (!indexedText) prepareTextIndex();
 
-  for (const candidate of indexedText ?? []) {
+  for (const candidate of index) {
     const { text, parent, rect: labelRect } = candidate;
-    if (candidate.root !== root) continue;
     if (!element.contains(parent)) {
       const dx =
         labelRect.right <= rect.left
@@ -101,7 +103,7 @@ export function nearestText(element: Element, maxDistance = 200): string {
             : 0;
       const sameRow = Math.abs(labelRect.top - rect.top) < Math.max(rect.height, 24);
       const distance = Math.sqrt(dx * dx + dy * dy) - (sameRow ? 40 : 0);
-      if (distance <= maxDistance && (!best || distance < best.distance)) {
+      if (distance <= 200 && (!best || distance < best.distance)) {
         best = { text, distance };
       }
     }
