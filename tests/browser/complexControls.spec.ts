@@ -1,4 +1,28 @@
+import type { Page } from "@playwright/test";
 import { test, expect, fill } from "./fixtures";
+
+async function preview(page: Page, tabId: number, extensionId: string) {
+  const popup = await page.context().newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Preview this form" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  return popup;
+}
+
+test("reviews a single form when a hidden control named id masks each form's ID", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <form id="sender"><input name="id" type="hidden"><label>Email<input type="email"></label></form>
+      <form id="recipient"><input name="id" type="hidden"><label>Email<input type="email"></label></form>`;
+  });
+  await preview(page, tabId, extensionId);
+  await fill(page, 1, "Filled and verified 1 field.");
+  const answers = await page.locator("input[type=email]").evaluateAll((inputs) =>
+    inputs.map((input) => (input as HTMLInputElement).value)
+  );
+  expect(answers.sort()).toEqual(["", "avery.example@example.com"]);
+});
 
 test("verifies an opaque combobox ID and detects a selected answer that changes later", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/aria/combobox.html");
@@ -24,10 +48,7 @@ test("verifies an opaque combobox ID and detects a selected answer that changes 
       };
     }
   });
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await preview(page, tabId, extensionId);
   await fill(page, 2, "Verified 1 of 2.");
   const cdp = await page.context().newCDPSession(page);
   const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -42,10 +63,7 @@ test("verifies an opaque combobox ID and detects a selected answer that changes 
 
 test("scopes complex stack forms and keeps protected controls manual", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/stacks/complex.html");
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.locator("p")).toHaveText("Preview ready.");
+  const popup = await preview(page, tabId, extensionId);
   const request = await popup.evaluate(async () => {
     const all = await chrome.storage.session.get(null);
     return Object.values(all).find((value) => Boolean(value && typeof value === "object" && "plan" in value)) as any;
@@ -77,10 +95,7 @@ test("fills a floating dialog mounted in a closed shadow root", async ({
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/regressions/closed-shadow-dialog.html"
   );
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.locator("p")).toHaveText("Preview ready.");
+  const popup = await preview(page, tabId, extensionId);
 
   const request = await popup.evaluate(async () => {
     const all = await chrome.storage.session.get(null);

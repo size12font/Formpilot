@@ -299,7 +299,8 @@ function formOwner(element: Element): Element | null {
   const native =
     element instanceof HTMLInputElement ||
     element instanceof HTMLSelectElement ||
-    element instanceof HTMLTextAreaElement
+    element instanceof HTMLTextAreaElement ||
+    element instanceof HTMLButtonElement
       ? element.form
       : element.closest("form");
   return native ?? element.closest("[role='form']") ?? element.closest("fieldset") ??
@@ -325,10 +326,11 @@ function ownerRef(
 ): FormRef {
   const siblings = Array.from(owners);
   const index = siblings.indexOf(owner);
-  const name = owner.id || owner.getAttribute("name");
-  const duplicate = name && siblings.some((other) =>
-    other !== owner && (other.id || other.getAttribute("name")) === name
-  );
+  // A form control named "id" can mask form.id with an HTMLInputElement.
+  // Use the attribute so unrelated forms never share its string conversion.
+  const nameOf = (node: Element) => node.getAttribute("id") || node.getAttribute("name");
+  const name = nameOf(owner);
+  const duplicate = name && siblings.some((other) => other !== owner && nameOf(other) === name);
   const label =
     owner.getAttribute("aria-label") ||
     (owner.getAttribute("aria-labelledby")

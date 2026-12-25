@@ -29,6 +29,33 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the identity of a previewed field", () => {
+  it("keeps forms separate when controls named id mask the form's property", () => {
+    document.body.innerHTML = `
+      <form id="first"><input type="hidden" name="id"><input type="email"></form>
+      <form id="second"><input type="hidden" name="id"><input type="email"></form>`;
+    // jsdom does not implement named property access on HTMLFormElement.
+    document.querySelectorAll("form").forEach((form) =>
+      Object.defineProperty(form, "id", { value: form.elements.namedItem("id") })
+    );
+    expect(extractFields().map((field) => field.formKey)).toEqual(["form:first", "form:second"]);
+  });
+
+  it("honours an explicit combobox button owner and stops if that owner changes", async () => {
+    document.body.innerHTML = `
+      <form id="first"></form>
+      <form id="second">
+        <button type="button" role="combobox" form="first" aria-label="Given name">Select</button>
+      </form>`;
+    const field = extractFields()[0]!;
+    expect(field.formKey).toBe("form:first");
+    const button = document.querySelector("button")!;
+    const clicked = vi.fn();
+    button.onclick = clicked;
+    button.removeAttribute("form");
+    expect((await fillEntry(preview(field), direct)).status).toBe("blocked");
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
   it("keeps separate forms with the same name and radio names independent", () => {
     document.body.innerHTML = `
       <form name="guest"><input type="radio" name="gender" value="A"></form>
