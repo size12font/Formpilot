@@ -47,12 +47,15 @@ function stillEmpty(element: HTMLElement, entry: FillPlanEntry): boolean {
 
 async function typeChars(
   element: HTMLInputElement | HTMLTextAreaElement,
-  entry: FillPlanEntry
+  entry: FillPlanEntry,
+  frameVisible: FillOptions["frameVisible"]
 ): Promise<boolean> {
   let prefix = "";
   const unchanged = () =>
     element.isConnected && element.value === prefix && Boolean(descriptorForFieldId(entry.fieldId));
   for (const char of entry.value) {
+    // The previous input event or the delay can hide a frame between keys.
+    if (prefix && frameVisible && !await frameVisible()) return false;
     if (!unchanged()) return false;
     const keydown = new KeyboardEvent("keydown", { key: char, bubbles: true, cancelable: true });
     if (!element.dispatchEvent(keydown) || !unchanged()) return false;
@@ -73,18 +76,28 @@ async function typeChars(
 }
 
 async function fillText(
-  element: HTMLInputElement | HTMLTextAreaElement,
+  element: HTMLElement,
   entry: FillPlanEntry,
   options: FillOptions
 ): Promise<boolean> {
   element.focus();
+  // A focus handler can hide an iframe without changing its local layout.
+  if (options.frameVisible && !await options.frameVisible()) return false;
   if (!stillEmpty(element, entry)) return false;
+  if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
+    // Document-wide selectAll can edit another control if focus moved.
+    if (element.getAttribute("contenteditable") !== "true" || element.querySelector(":not(br)")) return false;
+    element.textContent = entry.value;
+    emitInput(element, entry.value);
+    element.blur();
+    return true;
+  }
   // Native date and number controls discard incomplete values such as "2"
   // in a date or a leading minus sign. Give them the complete value once.
   const textControl = element instanceof HTMLTextAreaElement ||
     ["text", "search", "tel", "url", "email"].includes(element.type);
   if (options.simulateTyping && textControl) {
-    if (!await typeChars(element, entry)) return false;
+    if (!await typeChars(element, entry, options.frameVisible)) return false;
   } else {
     assignNativeValue(element, entry.value);
     if (!element.value) return false;
@@ -125,16 +138,6 @@ function fillSelect(element: HTMLSelectElement, entry: FillPlanEntry): boolean {
   element.selectedIndex = match.index;
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
-}
-
-function fillContentEditable(element: HTMLElement, entry: FillPlanEntry): boolean {
-  element.focus();
-  if (!stillEmpty(element, entry) || element.querySelector(":not(br)")) return false;
-  // Document-wide selectAll can edit another control if focus moved.
-  element.textContent = entry.value;
-  emitInput(element, entry.value);
-  element.blur();
   return true;
 }
 
@@ -215,10 +218,9 @@ export async function fillEntry(
     if (!choice) return blocked;
     choice.click();
     filled = true;
-  } else if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+  } else if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ||
+      descriptor.controlKind === "contenteditable") {
     filled = await fillText(element, entry, options);
-  } else if (descriptor.controlKind === "contenteditable") {
-    filled = fillContentEditable(element, entry);
   } else {
     return { fieldId: entry.fieldId, status: "unsupported" };
   }

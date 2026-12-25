@@ -61,6 +61,35 @@ describe("changes between preview and fill", () => {
     expect([first!.value, last!.value]).toEqual(["User entry", "Autofilled"]);
   });
 
+  it.each([
+    '<input aria-label="First name">',
+    '<div contenteditable="true" tabindex="0" aria-label="First name"></div>'
+  ])("checks a frame that hides on focus before writing to %s", async (markup) => {
+    document.body.innerHTML = markup;
+    const element = document.body.firstElementChild as HTMLElement;
+    const entry = ready(extractFields()[0]!);
+    let visible = true;
+    element.onfocus = () => { visible = false; };
+    const attempt = await fillEntry(entry, { ...direct, frameVisible: async () => visible });
+    expect(visible).toBe(false);
+    expect(attempt.status).toBe("blocked");
+    expect(element instanceof HTMLInputElement ? element.value : element.textContent).toBe("");
+  });
+
+  it("stops typing before sending another key to a newly hidden frame", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<input aria-label="First name">';
+    const entry = ready(extractFields()[0]!);
+    const input = document.querySelector("input")!;
+    const keys: string[] = [];
+    input.onkeydown = (event) => { keys.push(event.key); };
+    const pending = fillEntry(entry, { simulateTyping: true, frameVisible: async () => !input.value });
+    await vi.runAllTimersAsync();
+    expect((await pending).status).toBe("blocked");
+    expect(keys).toEqual(["A"]);
+    expect(input.value).toBe("A");
+  });
+
   it("stops a pending write as soon as a preview is retired", async () => {
     vi.useFakeTimers();
     document.body.innerHTML = '<input aria-label="First name">';
