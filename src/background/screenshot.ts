@@ -1,11 +1,11 @@
 import { promptAvailability } from "./promptClient";
 
 export async function captureViewport(tab: chrome.tabs.Tab): Promise<Blob | undefined> {
-  if (!tab.active || !tab.id || tab.windowId === undefined ||
+  if (!tab.active || !tab.id || !tab.url || tab.pendingUrl || tab.windowId === undefined ||
       await promptAvailability(true) !== "available") return undefined;
   const samePage = async () => {
     const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId! });
-    return active?.id === tab.id && active?.url === tab.url;
+    return active?.id === tab.id && active?.url === tab.url && !active?.pendingUrl;
   };
 
   try {
@@ -35,8 +35,9 @@ async function downscaleBlob(blob: Blob, maxEdge: number): Promise<Blob> {
     return blob;
   }
 
+  let bitmap: ImageBitmap | undefined;
   try {
-    const bitmap = await createImageBitmap(blob);
+    bitmap = await createImageBitmap(blob);
     const ratio = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
     if (ratio >= 1) return blob;
 
@@ -49,5 +50,7 @@ async function downscaleBlob(blob: Blob, maxEdge: number): Promise<Blob> {
     return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.6 });
   } catch {
     return blob;
+  } finally {
+    bitmap?.close();
   }
 }

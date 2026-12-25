@@ -130,12 +130,41 @@ describe("viewport privacy", () => {
     vi.stubGlobal("chrome", {
       tabs: { captureVisibleTab, query: vi.fn(async () => [{ id: 3 }]) }
     });
-    const target = { id: 1, windowId: 2, active: true } as chrome.tabs.Tab;
+    const target = { id: 1, windowId: 2, active: true, url: "https://example.test/" } as chrome.tabs.Tab;
     await expect(captureViewport(target)).resolves.toBeUndefined();
     await expect(mapFieldsWithPromptApi([email], [key], page)).resolves.toBeNull();
     expect(create).not.toHaveBeenCalled();
     availability.mockResolvedValue("available");
     await expect(captureViewport(target)).resolves.toBeUndefined();
     expect(captureVisibleTab).not.toHaveBeenCalled();
+  });
+
+  it("does not capture an unidentified or navigating tab", async () => {
+    const { captureViewport } = await import("@/background/screenshot");
+    vi.stubGlobal("LanguageModel", { availability: async () => "available" });
+    const target = { id: 1, windowId: 2, active: true } as chrome.tabs.Tab;
+    const captureVisibleTab = vi.fn();
+    vi.stubGlobal("chrome", {
+      tabs: { captureVisibleTab, query: async () => [target] }
+    });
+    expect(await captureViewport(target)).toBeUndefined();
+    target.url = "https://example.test/";
+    target.pendingUrl = "https://other.test/";
+    expect(await captureViewport(target)).toBeUndefined();
+    expect(captureVisibleTab).not.toHaveBeenCalled();
+  });
+
+  it("releases the captured bitmap even when a small viewport needs no resize", async () => {
+    const { captureViewport } = await import("@/background/screenshot");
+    const target = { id: 1, windowId: 2, active: true, url: "https://example.test/" } as chrome.tabs.Tab;
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 320, height: 480, close }));
+    vi.stubGlobal("OffscreenCanvas", class {});
+    vi.stubGlobal("LanguageModel", { availability: async () => "available" });
+    vi.stubGlobal("chrome", {
+      tabs: { captureVisibleTab: async () => "data:image/jpeg;base64,AA==", query: async () => [target] }
+    });
+    expect(await captureViewport(target)).toBeInstanceOf(Blob);
+    expect(close).toHaveBeenCalledOnce();
   });
 });
