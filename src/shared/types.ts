@@ -231,6 +231,8 @@ export interface ActiveFillRequest {
   expiresAt: number;
   fields: FieldDescriptor[];
   plan: FillPlan;
+  /** Question hashes for this form's current review session, kept out of the page preview. */
+  reviewedQuestions?: string[];
 }
 
 export interface VerifyCheckpoint {

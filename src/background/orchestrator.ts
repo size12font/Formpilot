@@ -160,14 +160,15 @@ async function handleFillRequest(
       return source.frame.isTop ? [{ ...source, fields: [] }] : [];
     }) : extractions;
     const fresh = await aggregatePlan(sources, review ? undefined : targetTab, profile, preferredFrameId);
-    const plan = review ? planForStep(review, fields, fresh) : fresh;
-    if (!plan) return unavailable("This form was replaced. Open a new preview.");
+    const next = review ? await planForStep(review, fields, fresh) : { plan: fresh };
+    if (!next) return unavailable("This form was replaced. Open a new preview.");
+    const { plan } = next;
     if (review && !await getActiveRequest(review.previous.requestId)) {
       return unavailable("This preview has closed. Open a new preview.");
     }
     if (pending.get(tabId) !== id) return unavailable("The page or profile changed. Preview again.");
     const request = createRequestRecord({
-      requestId: id, tabId, topDocumentId: top.frame.documentId, fields, plan,
+      requestId: id, tabId, topDocumentId: top.frame.documentId, fields, ...next,
       languages: Object.fromEntries(extractions.map((item) => [item.frame.documentId, item.pageLang]))
     });
     await saveActiveRequest(request);

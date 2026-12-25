@@ -71,6 +71,36 @@ test("shows newly revealed fields without rechecking a skipped one or overwritin
   await expect(page.locator("select")).toHaveValue("US");
 });
 
+test("keeps skipped questions unchecked when they return after an intermediate step", async ({
+  openTarget, extensionId
+}) => {
+  const { page, tabId } = await openTarget(base + "wizard/linear.html");
+  await page.locator("form").evaluate((form) => {
+    form.innerHTML = '<label>Email<input type="email"></label><label>First name<input></label>';
+  });
+  await preview(page, extensionId, tabId);
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("input[type=email]")).toHaveValue("");
+
+  await page.locator("form").evaluate((form) => { form.innerHTML = "<label>City<input></label>"; });
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "1 new field on this step.");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await page.locator("form").evaluate((form) => {
+    form.innerHTML = '<label>Email<input type="email"></label><label>Last name<input></label>';
+  });
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "New · Ready");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("input[type=email]")).toHaveValue("");
+  await expect(page.getByLabel("Last name", { exact: true })).toHaveValue("Example");
+});
+
 test("a step review never silently switches forms and can recover if the original returns", async ({
   openTarget, extensionId
 }) => {

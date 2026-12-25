@@ -30,7 +30,8 @@ async function scan() {
 const formKey = "form:order";
 async function refresh(previous: Awaited<ReturnType<typeof scan>>) {
   const { fields, plan } = await scan();
-  return planForStep({ previous, formKey }, fields.filter((f) => f.formKey === formKey), plan);
+  const next = await planForStep({ previous, formKey }, fields.filter((f) => f.formKey === formKey), plan);
+  return next?.plan ?? null;
 }
 
 it("moves a changed question first, re-matches a reused input and excludes other forms", async () => {
@@ -58,12 +59,23 @@ it("ignores a change in adjacent text when the actual question stays the same", 
   expect(next?.entries.map((entry) => entry.newOnStep)).toEqual([false, false]);
 });
 
+it("does not recheck a skipped question when an unnamed field moves ahead of it", async () => {
+  const form = document.querySelector("form")!;
+  form.innerHTML = "<label>First name<input></label>";
+  const previous = await scan();
+  form.insertAdjacentHTML("afterbegin", "<label>City<input></label>");
+  expect((await refresh(previous))?.entries).toMatchObject([
+    { label: "City", newOnStep: true },
+    { label: "First name", newOnStep: false }
+  ]);
+});
+
 it("does not assume all unowned fields in a document are the same form", async () => {
   document.body.innerHTML = "<label>Email<input type=email></label>";
   const previous = await scan();
   document.body.innerHTML = "<label>Phone<input type=tel></label>";
   const current = await scan();
-  expect(planForStep({ previous, formKey: "document" }, current.fields, current.plan)).toBeNull();
+  expect(await planForStep({ previous, formKey: "document" }, current.fields, current.plan)).toBeNull();
 });
 
 it("requires a new preview if another form takes the same ID and position", async () => {
