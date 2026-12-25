@@ -61,6 +61,7 @@ const shell = document.querySelector(".demo-shell");
 const fieldsContainer = document.querySelector("#sample-fields");
 const pilot = document.querySelector("#pilot-content");
 const action = document.querySelector("#fill-action");
+const installLink = document.querySelector(".install-link");
 const footnote = document.querySelector("#pilot-footnote");
 const announcement = document.querySelector("#demo-announcement");
 const tabButtons = [...document.querySelectorAll(".form-tab")];
@@ -75,6 +76,8 @@ let toastTimer;
 function setState(next) {
   state = next;
   shell.dataset.state = next;
+  installLink.hidden = next !== "filled";
+  action.removeAttribute("aria-disabled");
 }
 
 function announce(message) {
@@ -187,6 +190,14 @@ function updateReview() {
   });
 }
 
+function showComplete() {
+  setState("complete");
+  pilot.innerHTML = `<div class="success-content"><div class="success-illustration">${icon("check")}</div><h4 class="pilot-title">Already looking good.</h4><p class="pilot-description">These fields already have details. Your entries stay exactly as you left them.</p></div>`;
+  setAction("Try another form", "reset");
+  footnote.textContent = "Pick a tab above to try a different form.";
+  announce("All fields already have values. Nothing was changed.");
+}
+
 function preview() {
   setState("review");
   selected = new Set(
@@ -195,18 +206,11 @@ function preview() {
       .map(([key]) => key),
   );
   const count = selected.size;
-  if (!count) {
-    pilot.innerHTML = `<div class="success-content"><div class="success-illustration">${icon("check")}</div><h4 class="pilot-title">Already looking good.</h4><p class="pilot-description">These fields already have details. Your entries stay exactly as you left them.</p></div>`;
-    setState("complete");
-    setAction("Try another form", "reset");
-    footnote.textContent = "Pick a tab above to try a different form.";
-    announce("All fields already have values. Nothing was changed.");
-    return;
-  }
+  if (!count) return showComplete();
   pilot.innerHTML = `<div class="preview-header"><h4 class="pilot-title">A quick check.</h4><span class="match-count">${count} selected</span></div><p class="pilot-description">Your details look right? Choose what to fill.</p><div class="preview-list">${forms[currentForm].fields.map(([key, label]) => `<label class="preview-row"><input type="checkbox" data-match="${key}" aria-label="Fill ${label.toLowerCase()}" ${selected.has(key) ? "checked" : "disabled"}/><span class="preview-row-label">${label}</span><span class="preview-row-value">${selected.has(key) ? profile[key] : "Keeping your entry"}</span></label>`).join("")}</div>`;
   updateReview();
   announce(
-    `${count} fields matched. Review the suggested details, then choose Fill.`,
+    `${count} ${count === 1 ? "field" : "fields"} matched. Review the suggested details, then choose Fill.`,
   );
 }
 
@@ -224,12 +228,15 @@ async function fill() {
     input.disabled = true;
   });
   setAction("Filling the boring bits…", "spark");
-  action.disabled = true;
+  // The click handler ignores the filling state. Keep keyboard focus here
+  // so the next Tab reaches the installation guide after the last write.
+  action.setAttribute("aria-disabled", "true");
   footnote.textContent = "One less thing on your list.";
-  if (window.matchMedia("(max-width: 680px)").matches) {
+  const stacked = window.matchMedia("(max-width: 680px)").matches;
+  if (stacked && !reducedMotion.matches) {
     document.querySelector("#sample-panel").scrollIntoView({
       block: "center",
-      behavior: reducedMotion.matches ? "instant" : "smooth",
+      behavior: "smooth",
     });
   }
   filledValues.clear();
@@ -252,17 +259,22 @@ async function fill() {
   }
   if (token !== runId) return;
   shell.removeAttribute("aria-busy");
-  setState("filled");
   const count = filledValues.size;
-  pilot.innerHTML = `<div class="success-content"><div class="success-illustration">${icon("check")}</div><h4 class="pilot-title">And that's that.</h4><p class="pilot-description">${count ? `${count} ${count === 1 ? "field" : "fields"} filled.` : "Your entries stayed put."} A little less typing.<br/>A little more day.</p><span class="success-badge">${icon("eye")}Still yours to review</span></div>`;
+  if (!count) {
+    if (filledCount() === forms[currentForm].fields.length) return showComplete();
+    renderIdle();
+    announce("Your entries were kept. Nothing was filled.");
+    return;
+  }
+  setState("filled");
+  const result = `${count} ${count === 1 ? "field" : "fields"} filled.`;
+  pilot.innerHTML = `<div class="success-content"><div class="success-illustration">${icon("check")}</div><h4 class="pilot-title">${result}</h4><p class="pilot-description">You can edit any field or undo the fill. Nothing was submitted.</p><span class="success-badge">${icon("eye")}Still yours to review</span></div>`;
   setAction("Undo fill", "reset", "reset");
-  footnote.textContent = "You can edit any field. Nothing is submitted.";
-  announce(
-    `${count} fields filled. You can edit the form or undo. Nothing was submitted.`,
-  );
-  showToast(
-    `${count} ${count === 1 ? "field" : "fields"} filled. That's more like it.`,
-  );
+  footnote.textContent = "The preview installs from source on desktop Chrome.";
+  announce(`${result} Undo the fill or open the Chrome installation guide. Nothing was submitted.`);
+  if (stacked && document.activeElement === action) {
+    action.parentElement.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function undo() {
@@ -279,7 +291,7 @@ function undo() {
   updateProgress();
   renderIdle();
   announce(
-    `Undid ${cleared} filled fields. Any edits you made have been kept.`,
+    `Undid ${cleared} filled ${cleared === 1 ? "field" : "fields"}. Your edits were kept.`,
   );
   showToast("Fill undone. Your own edits stay put.");
 }
@@ -320,6 +332,7 @@ fieldsContainer.addEventListener("input", (event) => {
   filledValues.delete(wrapper.dataset.field);
   updateProgress();
   if (state === "review") updateReview();
+  if ((state === "filled" && !filledValues.size) || state === "complete") renderIdle();
 });
 
 document
@@ -376,16 +389,16 @@ navigation
   .querySelectorAll("a")
   .forEach((link) => link.addEventListener("click", closeMenu));
 
-document.querySelectorAll('a[href="#privacy-answer"]').forEach((link) =>
+function openHashAnswer() {
+  if (location.hash === "#privacy-answer" || location.hash === "#install") {
+    document.querySelector(location.hash).closest("details").open = true;
+  }
+}
+document.querySelectorAll('a[href="#privacy-answer"], a[href="#install"]').forEach((link) =>
   link.addEventListener("click", () => {
-    document.querySelector("#privacy-answer").open = true;
+    document.querySelector(link.hash).closest("details").open = true;
   }),
 );
-
-function openHashAnswer() {
-  if (location.hash === "#privacy-answer")
-    document.querySelector("#privacy-answer").open = true;
-}
 openHashAnswer();
 window.addEventListener("hashchange", openHashAnswer);
 

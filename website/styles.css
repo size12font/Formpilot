@@ -911,9 +911,49 @@ svg {
   flex: 1;
   text-align: left;
 }
-.fill-button[disabled] {
+.fill-button[disabled],
+.fill-button[aria-disabled="true"] {
   background: #787970;
   color: #fff;
+  cursor: default;
+}
+.demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.install-link[hidden],
+[data-state="filled"] .button-end-icon {
+  display: none;
+}
+[data-state="filled"] .fill-button {
+  flex: 1 0 auto;
+  width: auto;
+  background: transparent;
+  border-color: #c6c3ba;
+  color: var(--ink);
+}
+[data-state="filled"] .fill-button span {
+  flex: none;
+}
+.install-link {
+  flex: 2 0 auto;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.install-link .icon {
+  width: 16px;
+  height: 16px;
+}
+[data-state="filled"] .pilot-footnote {
+  color: #625c50;
+  font-size: 12px;
+  margin-top: 14px;
+}
+.success-content .pilot-description {
+  color: #625c50;
 }
 .pilot-footnote {
   text-align: center;
@@ -1023,7 +1063,7 @@ svg {
   padding: 6px 10px;
   border-radius: 20px;
   font-size: 9px;
-  color: #6e8562;
+  color: var(--green);
   background: #f1f4eb;
 }
 .success-badge .icon {
@@ -1525,6 +1565,39 @@ details[open] .faq-plus::after {
 }
 .faq-answer p {
   padding: 0 30px 23px 1px;
+}
+#install {
+  scroll-margin-top: 10px;
+}
+.install-guide .faq-answer {
+  color: #595649;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.install-guide ol {
+  padding-left: 22px;
+  margin: 0 0 20px;
+}
+.install-guide li + li {
+  margin-top: 14px;
+}
+.install-guide li::marker {
+  font-weight: 700;
+  color: var(--coral-dark);
+}
+.install-guide a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.install-guide pre {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  white-space: pre-wrap;
+  font-size: 13px;
 }
 @supports (interpolate-size: allow-keywords) {
   :root {

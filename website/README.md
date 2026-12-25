@@ -3,7 +3,7 @@
 A standalone static page with a local, fictional-data form demo.
 It does not read extension storage or send visitor input anywhere.
 
-Run from the repository root:
+Run the development server from the repository root.
 
 ```sh
 pnpm site:dev
@@ -19,6 +19,9 @@ pnpm site:preview
 The build output is `website/dist`.
 The extension's source and build configuration are separate.
 The primary calls to action lead to the demo because a public extension listing has not been configured.
+After a successful fill, **Try the Chrome preview** opens the installation guide at `#install`.
+The guide is also available in the FAQ.
+Run `pnpm test:browser:site` to build the site and check the demo and guide in muted Chromium.
 
 The demo supports three sample forms, field selection, preview, sequential filling, manual edits, and undo.
 Switching forms or resetting cancels an active fill.

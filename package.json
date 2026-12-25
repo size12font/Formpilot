@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:browser:fixtures": "pnpm build:qa && playwright test -c playwright.config.ts tests/browser/extensionFlows.spec.ts tests/browser/complexControls.spec.ts tests/browser/previewLifecycle.spec.ts",
     "test:browser:production": "pnpm build && playwright test -c playwright.config.ts tests/browser/productionProfile.spec.ts",
+    "test:browser:site": "pnpm site:build && playwright test -c playwright.config.ts tests/browser/website.spec.ts",
     "test:watch": "vitest",
     "verify": "pnpm compile && pnpm test && pnpm build"
   },

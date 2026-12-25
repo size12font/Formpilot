@@ -295,18 +295,24 @@
               </div>
               <div id="pilot-content"></div>
               <div class="pilot-actions">
-                <button
-                  class="button button-ink fill-button"
-                  type="button"
-                  id="fill-action"
-                >
-                  <svg class="icon" aria-hidden="true">
-                    <use href="#icon-spark" /></svg
-                  ><span>Preview autofill</span
-                  ><svg class="icon button-end-icon" aria-hidden="true">
-                    <use href="#icon-arrow" />
-                  </svg>
-                </button>
+                <div class="demo-actions">
+                  <button
+                    class="button button-ink fill-button"
+                    type="button"
+                    id="fill-action"
+                  >
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#icon-spark" /></svg
+                    ><span>Preview autofill</span
+                    ><svg class="icon button-end-icon" aria-hidden="true">
+                      <use href="#icon-arrow" />
+                    </svg>
+                  </button>
+                  <a class="button button-coral install-link" href="#install" hidden>
+                    Try the Chrome preview
+                    <svg class="icon" aria-hidden="true"><use href="#icon-arrow" /></svg>
+                  </a>
+                </div>
                 <p class="pilot-footnote" id="pilot-footnote">
                   A quick look before anything changes.
                 </p>
@@ -484,6 +490,42 @@
           </svg>
         </div>
         <div class="faq-list reveal">
+          <details name="faq" class="install-guide">
+            <summary id="install">
+              How do I install the Chrome preview?
+              <span class="faq-plus" aria-hidden="true"></span>
+            </summary>
+            <div class="faq-answer">
+              <p>
+                This early preview builds from source. It needs desktop Chrome
+                138 or later, Node.js 22 or later and pnpm 10 or later.
+                It isn't in the Chrome Web Store yet.
+              </p>
+              <ol>
+                <li>
+                  Download and unzip the
+                  <a href="https://github.com/size12font/Formpilot" rel="noreferrer">FormPilot source on GitHub</a>.
+                  Open a terminal in the folder containing <code>package.json</code> and run
+                  <pre><code>pnpm install --frozen-lockfile
+pnpm build</code></pre>
+                </li>
+                <li>
+                  Type <code>chrome://extensions</code> in Chrome's address bar.
+                  Turn on <strong>Developer mode</strong>, choose <strong>Load unpacked</strong>
+                  and select the <code>dist/chrome-mv3</code> folder you just built.
+                </li>
+                <li>
+                  Open FormPilot from Chrome's Extensions menu.
+                  Choose <strong>Create profile</strong>, add a name or email and choose <strong>Save</strong>.
+                  On a page you trust, choose <strong>Preview this form</strong>.
+                </li>
+              </ol>
+              <p>
+                Chrome grants access to websites so FormPilot can find forms, including embedded ones.
+                A site can read the values you fill before you submit.
+              </p>
+            </div>
+          </details>
           <details name="faq">
             <summary>
               How is this different from browser autofill?<span
@@ -500,8 +542,8 @@
               </p>
             </div>
           </details>
-          <details name="faq" id="privacy-answer">
-            <summary>
+          <details name="faq">
+            <summary id="privacy-answer">
               Where do my details go?<span
                 class="faq-plus"
                 aria-hidden="true"
@@ -612,7 +654,7 @@
         >Back to top <span aria-hidden="true">↑</span></a
       >
     </footer>
-    <div class="toast" role="status" aria-live="polite" aria-atomic="true">
+    <div class="toast" aria-hidden="true">
       <span class="toast-check" aria-hidden="true">✓</span
       ><span id="toast-message"></span>
     </div>
