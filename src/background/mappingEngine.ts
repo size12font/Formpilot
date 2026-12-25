@@ -22,8 +22,16 @@ const PHONE_NATIONAL_PART_TRANSFORMS = [
   "phone:national-part-4"
 ] as const;
 
+function normalizedText(...parts: Array<string | null | undefined>): string {
+  return parts.filter(Boolean).join(" ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ")
+    .trim();
+}
+
 function fieldText(field: FieldDescriptor): string {
-  return [
+  return normalizedText(
     field.autocomplete,
     field.name,
     field.domId,
@@ -32,11 +40,7 @@ function fieldText(field: FieldDescriptor): string {
     field.nearbyText,
     field.sectionHeading,
     field.type
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase()
-    .replace(/[_-]+/g, " ");
+  );
 }
 
 function has(text: string, ...patterns: RegExp[]): boolean {
@@ -47,15 +51,8 @@ function includesAny(text: string, ...terms: string[]): boolean {
   return terms.some((term) => text.includes(term));
 }
 
-function findKey(keys: string[], preferred: string[]): string | null {
-  for (const prefix of preferred) {
-    const hit = keys.find((key) => key === prefix || key.startsWith(prefix));
-    if (hit) return hit;
-  }
-  return null;
-}
-
-function dateTransform(field: FieldDescriptor, text: string): TransformName {
+function dateTransform(field: FieldDescriptor): TransformName {
+  const text = [field.placeholder, field.label].join(" ");
   if (field.type === "date") return "date:YYYY-MM-DD";
   if (DATE_DMY.test(text)) return "date:DD/MM/YYYY";
   if (DATE_MDY.test(text)) return "date:MM/DD/YYYY";
@@ -73,7 +70,8 @@ function keyForIndexedField(
   index: number,
   fieldName: string
 ): string | null {
-  return findKey(keys, [`${prefix}[${index}].${fieldName}`]);
+  const key = `${prefix}[${index}].${fieldName}`;
+  return keys.includes(key) ? key : null;
 }
 
 function isPhoneCandidate(candidate: MappingCandidate): boolean {
@@ -89,9 +87,9 @@ function explicitCountryCodeField(field: FieldDescriptor): boolean {
 function shouldSplitPhoneRun(
   run: Array<{ field: FieldDescriptor; candidate: MappingCandidate }>
 ): boolean {
-  if (run.length >= 3) return true;
-  if (run.length >= 2 && explicitCountryCodeField(run[0]!.field)) return true;
-  return false;
+  // Proximity alone does not turn home, mobile and work numbers into segments.
+  return (run.length === 3 || run.length === 4) &&
+    run.every(({ field }) => field.maxLength !== undefined && field.maxLength <= 4);
 }
 
 function refinePhoneCandidates(
@@ -170,7 +168,7 @@ function isAddressCandidate(candidate: MappingCandidate): boolean {
 }
 
 function genericAddressContext(field: FieldDescriptor): boolean {
-  const visibleContext = [field.nearbyText, field.sectionHeading].filter(Boolean).join(" ").toLowerCase();
+  const visibleContext = field.nearbyText.toLowerCase();
   return has(visibleContext, /\b(address|adresse|住所)\b/) &&
     !has(visibleContext, /\b(city|locality|town|postal|postcode|zip|state|province|region|country)\b/);
 }
@@ -230,7 +228,9 @@ function refineAddressCandidates(
     const firstRunItem = run[0];
     const secondRunItem = run[1];
     if (!firstRunItem || !secondRunItem || !genericAddressContext(firstRunItem.field)) continue;
-    if (!looksLikeCityGuess(firstRunItem.field) || !looksLikeStreetField(secondRunItem.field)) {
+    if (!firstRunItem.candidate.profileKey.endsWith(".city") ||
+        !secondRunItem.candidate.profileKey.endsWith(".street") ||
+        !looksLikeCityGuess(firstRunItem.field) || !looksLikeStreetField(secondRunItem.field)) {
       continue;
     }
 
@@ -299,190 +299,176 @@ function refineCandidates(
 function autocompleteFieldName(field: FieldDescriptor): string {
   const tokens = (field.autocomplete ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   return tokens.findLast(
-    (token) => !token.startsWith("section-") && token !== "shipping" && token !== "billing"
+    (token) => !token.startsWith("section-") && token !== "shipping" && token !== "billing" && token !== "webauthn"
   ) ?? "";
 }
 
-function candidateFromAutocomplete(
-  field: FieldDescriptor,
-  keys: string[]
-): MappingCandidate | null {
-  const token = autocompleteFieldName(field);
-  const mapping: Record<string, { key: string[]; transform?: TransformName }> = {
-    name: { key: ["identity.givenName"], transform: "name:full" },
-    "given-name": { key: ["identity.givenName"] },
-    "additional-name": { key: ["identity.middleName"] },
-    "family-name": { key: ["identity.familyName"] },
-    email: { key: ["contact.emails[0].value"] },
+function candidateFromAutocomplete(field: FieldDescriptor, token: string): MappingCandidate | null {
+  const mapping: Record<string, { key: string; transform?: TransformName }> = {
+    name: { key: "identity.givenName", transform: "name:full" },
+    "given-name": { key: "identity.givenName" },
+    "additional-name": { key: "identity.middleName" },
+    "family-name": { key: "identity.familyName" },
+    email: { key: "contact.emails[0].value" },
     tel: {
-      key: ["contact.phones[0].number"],
+      key: "contact.phones[0].number",
       transform: field.type === "number" ? "phone:national-digits" : "phone:national"
     },
-    organization: { key: ["work.company"] },
-    "organization-title": { key: ["work.jobTitle"] },
-    url: { key: ["work.website"] },
-    bday: { key: ["identity.dateOfBirth"], transform: "date:YYYY-MM-DD" },
-    sex: { key: ["identity.gender"] },
-    "street-address": { key: ["addresses[0].street"] },
-    "address-line1": { key: ["addresses[0].street"] },
-    "address-line2": { key: ["addresses[0].line2"] },
-    "address-level2": { key: ["addresses[0].city"] },
-    "address-level1": { key: ["addresses[0].region"] },
-    "postal-code": { key: ["addresses[0].postalCode"] },
+    "tel-country-code": { key: "contact.phones[0].countryCode", transform: "phone:country-code-digits" },
+    "tel-national": { key: "contact.phones[0].number", transform: "phone:national-digits" },
+    organization: { key: "work.company" },
+    "organization-title": { key: "work.jobTitle" },
+    url: { key: "work.website" },
+    bday: { key: "identity.dateOfBirth", transform: dateTransform(field) },
+    "bday-day": { key: "identity.dateOfBirth", transform: "date:split-day" },
+    "bday-month": { key: "identity.dateOfBirth", transform: "date:split-month" },
+    "bday-year": { key: "identity.dateOfBirth", transform: "date:split-year" },
+    sex: { key: "identity.gender" },
+    "street-address": { key: "addresses[0].street" },
+    "address-line1": { key: "addresses[0].street" },
+    "address-line2": { key: "addresses[0].line2" },
+    "address-level2": { key: "addresses[0].city" },
+    "address-level1": { key: "addresses[0].region" },
+    "postal-code": { key: "addresses[0].postalCode" },
     country: {
-      key: ["addresses[0].country"],
+      key: "addresses[0].country",
       transform: field.options ? "select:match-option" : "country:iso2"
     },
     "country-name": {
-      key: ["addresses[0].country"],
+      key: "addresses[0].country",
       transform: field.options ? "select:match-option" : "country:name-in-page-lang"
     }
   };
-  const configured = mapping[token];
+  const configured = Object.hasOwn(mapping, token) ? mapping[token] : null;
   if (!configured) return null;
-  const key = findKey(keys, configured.key);
-  if (!key) return null;
   return {
     fieldId: field.id,
-    profileKey: key,
+    profileKey: configured.key,
     transform: configured.transform ?? "none",
     confidence: 0.98
   };
 }
 
-function explicitVisibleProfileKey(field: FieldDescriptor, keys: string[]): string | null {
-  const text = [field.label, field.placeholder, field.sectionHeading]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  if (/\b(company|business|organization|organisation|empresa|entreprise|companhia|perusahaan|c[oô]ng ty)\b/.test(text) || includesAny(text, "tên công ty", "اسم الشركة", "公司名称", "会社名", "şirket")) {
-    return findKey(keys, ["work.company"]);
+function candidateForField(field: FieldDescriptor, keys: string[]): MappingCandidate {
+  const skip: MappingCandidate = { fieldId: field.id, profileKey: "SKIP", transform: "none", confidence: 0 };
+  if (safetyDecision(field).action === "block") return skip;
+
+  const token = autocompleteFieldName(field);
+  const autocomplete = candidateFromAutocomplete(field, token);
+  // Unsupported parts must not receive the whole phone number or street.
+  if (!autocomplete && /^(tel-|address-|honorific-|username$|nickname$)/.test(token)) return skip;
+
+  const label = normalizedText(field.label);
+  const visible = candidateFromText(field, label) ??
+    candidateFromText(field, normalizedText(field.placeholder));
+  if (autocomplete && visible && !/^name[ *:]*$/.test(label) &&
+      (visible.profileKey !== autocomplete.profileKey ||
+        (visible.transform === "name:full") !== (autocomplete.transform === "name:full"))) {
+    return skip;
   }
-  if (/\b(full name|your name|nombre completo|nombre y apellidos|nom complet|nome completo|nome e sobrenome|nama lengkap)\b/.test(text) || includesAny(text, "họ và tên", "ad soyad", "الاسم الكامل", "姓名", "氏名", "ชื่อ-นามสกุล")) {
-    return findKey(keys, ["identity.givenName"]);
-  }
-  if (/\b(first name|given name|forename|vorname|pr[eé]nom|nombre de pila|nome pr[oó]prio|nama depan|ad)\b/.test(text) || includesAny(text, "tên", "名")) {
-    return findKey(keys, ["identity.givenName"]);
-  }
-  if (/\b(last name|family name|surname|nachname|apellido|nama belakang|soyad)\b/.test(text) || includesAny(text, "họ", "姓")) {
-    return findKey(keys, ["identity.familyName"]);
-  }
-  if (/\b(zip|zipcode|zip code|postal|postal code|postcode|pin code|plz)\b/.test(text) || includesAny(text, "mã bưu chính", "الرمز البريدي", "우편번호", "郵便番号")) {
-    return findKey(keys, ["addresses[0].postalCode"]);
-  }
-  if (/\b(country|pa[ií]s|pays|land|negara)\b/.test(text) || includesAny(text, "quốc gia", "国家", "国", "البلد")) {
-    return findKey(keys, ["addresses[0].country"]);
-  }
-  return null;
+
+  // Resolve semantics before looking for a saved value. A missing family name
+  // must not fall through to a different profile field.
+  const candidate = autocomplete ?? visible ??
+    candidateFromText(field, normalizedText(field.name, field.domId, field.type)) ??
+    candidateFromText(field, normalizedText(field.nearbyText, field.sectionHeading));
+  return candidate && keys.includes(candidate.profileKey) ? candidate : skip;
 }
 
-function candidateForField(field: FieldDescriptor, keys: string[]): MappingCandidate {
-  const initialSafety = safetyDecision(field);
-  if (initialSafety.action === "block") {
-    return {
-      fieldId: field.id,
-      profileKey: "SKIP",
-      transform: "none",
-      confidence: 1
-    };
-  }
-
-  const autocompleteCandidate = candidateFromAutocomplete(field, keys);
-  if (autocompleteCandidate) {
-    const visibleKey = explicitVisibleProfileKey(field, keys);
-    if (visibleKey && visibleKey !== autocompleteCandidate.profileKey) {
-      return {
-        fieldId: field.id,
-        profileKey: "SKIP",
-        transform: "none",
-        confidence: 0.49
-      };
-    }
-    return autocompleteCandidate;
-  }
-
-  const text = fieldText(field);
+function candidateFromText(field: FieldDescriptor, text: string): MappingCandidate | null {
+  if (!text) return null;
   let key: string | null = null;
   let transform: TransformName = "none";
   let confidence = 0;
 
-  if (has(text, /\b(email|e-mail|mail|correo electr[oó]nico|courriel|e-post|e-postadress)\b/)) {
-    key = findKey(keys, ["contact.emails[0].value", "contact.emails"]);
+  if (has(text, /\b(email|e mail|mail|correo electr[oó]nico|courriel|e post|e postadress)\b/)) {
+    key = "contact.emails[0].value";
     confidence = 0.94;
+  } else if (has(text, /\b(calling code|dial(?:ing)? code|vorwahl|prefisso)\b/) ||
+    (has(text, /\bcountry code\b/) && (field.type === "tel" || autocompleteFieldName(field) === "tel-country-code"))) {
+    key = "contact.phones[0].countryCode";
+    transform = "phone:country-code-digits";
+    confidence = 0.9;
   } else if (has(text, /\b(phone|tel|mobile|cell|telefon|telefono|tel[eé]fono|t[eé]l[eé]phone|telefone|telepon|điện thoại)\b/)) {
     if (has(text, /\b(country code|calling code|vorwahl|prefisso)\b/)) {
-      key = findKey(keys, ["contact.phones[0].countryCode"]);
+      key = "contact.phones[0].countryCode";
       transform = "phone:split-country-code";
     } else {
-      key = findKey(keys, ["contact.phones[0].number", "contact.phones"]);
+      key = "contact.phones[0].number";
       transform = field.type === "number" ? "phone:national-digits" : field.type === "tel" ? "phone:national" : "phone:e164";
     }
     confidence = 0.9;
+  } else if (has(text, /\b(website|url|homepage)\b/)) {
+    key = "work.website";
+    confidence = 0.82;
   } else if (has(text, /\b(company name|business name|organization|organisation|company|employer|firma|azienda|empresa|soci[eé]t[eé]|entreprise|companhia|perusahaan|c[oô]ng ty)\b/) || includesAny(text, "会社名", "회사명", "บริษัท", "الشركة", "tên công ty", "اسم الشركة", "公司名称", "şirket")) {
-    key = findKey(keys, ["work.company"]);
+    key = "work.company";
     confidence = 0.94;
-  } else if (has(text, /\b(full name|your name|nombre completo|nombre y apellidos|nom complet|nome completo|nome e sobrenome|nama lengkap)\b|(^|\s)name($|\s)/) || includesAny(text, "họ và tên", "ad soyad", "الاسم الكامل", "姓名", "氏名", "ชื่อ-นามสกุล")) {
-    key = findKey(keys, ["identity.givenName"]);
+  } else if (has(text, /\b(full name|your name|nombre completo|nombre y apellidos|nom complet|nome completo|nome e sobrenome|nama lengkap)\b/) || includesAny(text, "họ và tên", "ad soyad", "الاسم الكامل", "姓名", "氏名", "ชื่อ นามสกุล")) {
+    key = "identity.givenName";
     transform = "name:full";
     confidence = 0.72;
   } else if (has(text, /\b(first name|given name|forename|vorname|pr[eé]nom|nombre de pila|nome pr[oó]prio|nama depan|ad)\b/) || includesAny(text, "tên", "ชื่อ", "名")) {
-    key = findKey(keys, ["identity.givenName"]);
+    key = "identity.givenName";
     confidence = 0.93;
   } else if (has(text, /\b(last name|family name|surname|nachname|cognome|nom de famille|apellido|sobrenome|nama belakang|นามสกุล)\b/) || includesAny(text, "họ", "姓")) {
-    key = findKey(keys, ["identity.familyName"]);
+    key = "identity.familyName";
     confidence = 0.93;
+  } else if (has(text, /\b(middle name|additional name)\b/)) {
+    key = "identity.middleName";
+    confidence = 0.93;
+  } else if (has(text, /\b(place of birth|birthplace|birth city)\b/)) {
+    key = "identity.placeOfBirth";
+    confidence = 0.9;
   } else if (has(text, /\b(birth|dob|geboren|geburtsdatum|nascita)\b/)) {
-    key = findKey(keys, ["identity.dateOfBirth"]);
-    transform = dateTransform(field, text);
+    key = "identity.dateOfBirth";
+    transform = dateTransform(field);
     confidence = 0.9;
   } else if (has(text, /\b(gender|sex|geschlecht|genere)\b/)) {
-    key = findKey(keys, ["identity.gender"]);
+    key = "identity.gender";
     confidence = 0.82;
   } else if (has(text, /\b(nationality|nationalitat|nazionalita)\b/)) {
-    key = findKey(keys, ["identity.nationality"]);
+    key = "identity.nationality";
     transform = field.options ? "select:match-option" : "country:name-in-page-lang";
     confidence = 0.84;
   } else if (has(text, /\b(job title|position|role|beruf|professione)\b/)) {
-    key = findKey(keys, ["work.jobTitle"]);
-    confidence = 0.82;
-  } else if (has(text, /\b(website|url|homepage)\b/)) {
-    key = findKey(keys, ["work.website"]);
+    key = "work.jobTitle";
     confidence = 0.82;
   } else if (has(text, /\b(passport)\b/)) {
-    key = findKey(keys, ["documents.passportNumber"]);
+    key = "documents.passportNumber";
     confidence = 0.82;
   } else if (has(text, /\b(tax id|tax number|ssn|tin|steuer)\b/)) {
-    key = findKey(keys, ["documents.taxId"]);
+    key = "documents.taxId";
     confidence = 0.82;
+  } else if (has(text, /\b(street number|house number|building number|hausnummer)\b/)) {
+    key = "addresses[0].streetNumber";
+    confidence = 0.93;
   } else if (has(text, /\b(street|address line 1|adresse|strasse|via)\b/)) {
-    key = findKey(keys, ["addresses[0].street"]);
+    key = "addresses[0].street";
     confidence = 0.88;
   } else if (has(text, /\b(address line 2|apt|apartment|suite|unit)\b/)) {
-    key = findKey(keys, ["addresses[0].line2"]);
+    key = "addresses[0].line2";
     confidence = 0.8;
-  } else if (has(text, /\b(city|town|ort|stadt|citta)\b/)) {
-    key = findKey(keys, ["addresses[0].city"]);
+  } else if (has(text, /\b(city|town|locality|ort|stadt|citta)\b/)) {
+    key = "addresses[0].city";
     confidence = 0.88;
   } else if (has(text, /\b(state|province|region|bundesland|provincia)\b/)) {
-    key = findKey(keys, ["addresses[0].region"]);
+    key = "addresses[0].region";
     confidence = 0.82;
   } else if (has(text, /\b(zip|zipcode|zip code|postal|postal code|postcode|pin code|plz|cap)\b/) || includesAny(text, "mã bưu chính", "الرمز البريدي", "우편번호", "郵便番号")) {
-    key = findKey(keys, ["addresses[0].postalCode"]);
+    key = "addresses[0].postalCode";
     confidence = 0.88;
-  } else if (has(text, /\b(country|land|paese|pa[ií]s|negara)\b/) || includesAny(text, "quốc gia", "国家", "国", "البلد")) {
-    key = findKey(keys, ["addresses[0].country"]);
+  } else if (has(text, /\b(country|land|paese|pa[ií]s|pays|negara)\b/) || includesAny(text, "quốc gia", "国家", "国", "البلد")) {
+    key = "addresses[0].country";
     transform = field.options ? "select:match-option" : "country:name-in-page-lang";
     confidence = 0.86;
+  } else if (has(text, /^name[ *:]*$/)) {
+    key = "identity.givenName";
+    transform = "name:full";
+    confidence = 0.72;
   }
 
-  if (!key) {
-    return {
-      fieldId: field.id,
-      profileKey: "SKIP",
-      transform: "none",
-      confidence: 0
-    };
-  }
+  if (!key) return null;
 
   return {
     fieldId: field.id,
@@ -535,7 +521,7 @@ function entryFromCandidate(
   );
 
   if (!transformed.value.trim()) {
-    return { ...base, value: "", status: "low-confidence" };
+    return { ...base, value: "", status: "low-confidence", warning: transformed.warning };
   }
 
   const { selectedOptionValue } = transformed;

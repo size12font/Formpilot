@@ -17,6 +17,7 @@ test('export the actual local mapper baseline without a cloud model',async()=>{
   const plan=await createFillPlan({fields:[field],profile,url:'https://example.invalid/synthetic/'+f.id,pageLang:'en',pageTitle:'Synthetic evaluation'});
   const entry=plan.entries[0]!;
   rows.push({id:f.id,choice:entry.status!=='ready'||!entry.profileKey?'SKIP':entry.profileKey,status:entry.status,latencyMs:performance.now()-start});
+  expect(rows.at(-1)?.choice, f.id).toBe(f.expected);
   expect(plan.visionUsed).toBe(false);
  }
  if (process.env.TYPESAFE_BASELINE_OUTPUT) {

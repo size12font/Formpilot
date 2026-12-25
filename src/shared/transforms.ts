@@ -17,7 +17,8 @@ function parseIsoDate(value: string): Date | null {
   const month = Number(match[2]);
   const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
-  return Number.isNaN(date.getTime()) ? null : date;
+  // Date.UTC normalizes out-of-range components into the following month.
+  return date.toISOString().slice(0, 10) === match[0] ? date : null;
 }
 
 function two(value: number): string {
@@ -26,7 +27,7 @@ function two(value: number): string {
 
 function formatDate(value: string, transform: TransformName): string {
   const date = parseIsoDate(value);
-  if (!date) return value;
+  if (!date) return "";
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth() + 1;
   const day = date.getUTCDate();
@@ -103,32 +104,6 @@ function initials(value: string): string {
     .join("");
 }
 
-function applyLengthAndPattern(
-  value: string,
-  field: FieldDescriptor | undefined
-): TransformResult {
-  let next = value;
-  let warning: string | undefined;
-
-  if (field?.maxLength && field.maxLength > 0 && next.length > field.maxLength) {
-    next = next.slice(0, field.maxLength);
-    warning = "truncated";
-  }
-
-  if (field?.pattern) {
-    try {
-      const pattern = new RegExp(`^(?:${field.pattern})$`);
-      if (!pattern.test(next)) warning = warning ? `${warning}, pattern` : "pattern";
-    } catch {
-      warning = warning ? `${warning}, invalid-pattern` : "invalid-pattern";
-    }
-  }
-
-  const result: TransformResult = { value: next };
-  if (warning) result.warning = warning;
-  return result;
-}
-
 export function transformProfileValue(
   profile: Profile,
   profileKey: string,
@@ -146,7 +121,7 @@ export function transformProfileValue(
   if (transform === "name:initials") value = initials(raw);
   if (transform === "country:iso2") value = countryIso2(raw);
   if (transform === "country:name-in-page-lang") value = countryName(raw, pageLang);
-  if (transform === "name:full") {
+  if (transform === "name:full" && profileKey === "identity.givenName" && raw) {
     value = [profile.identity.givenName, profile.identity.middleName, profile.identity.familyName]
       .filter(Boolean)
       .join(" ");
@@ -168,7 +143,12 @@ export function transformProfileValue(
     }
   }
 
-  const result = applyLengthAndPattern(value, field);
-  if (selectedOptionValue) result.selectedOptionValue = selectedOptionValue;
-  return result;
+  // The browser verifies the page's pattern. Never run page expressions here
+  // or silently truncate a name, email address or part of a phone number.
+  const limit = field?.maxLength;
+  if (limit !== undefined && limit >= 0 && value.length > limit) {
+    if (transform === "phone:national") value = value.replace(/\D/g, "");
+    if (value.length > limit) return { value: "", warning: "too-long" };
+  }
+  return { value, ...(selectedOptionValue ? { selectedOptionValue } : {}) };
 }
