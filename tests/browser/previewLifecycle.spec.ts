@@ -265,6 +265,23 @@ test("stops when an iframe hides itself halfway through a fill", async ({ openTa
   await expect(child.locator("[autocomplete=given-name]")).toHaveValue("");
 });
 
+test("does not write the first character if the frame hides on focus", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<iframe src="/fixtures/frames/child.html"></iframe>';
+  });
+  const email = page.frameLocator("iframe").locator("#child-email");
+  await email.evaluate((input) => {
+    input.addEventListener("focus", () => { (window.frameElement as HTMLElement).style.opacity = "0"; });
+    input.addEventListener("input", () => { input.setAttribute("data-written", "true"); });
+  });
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Verified 0 of 1.");
+  await expect(page.locator("iframe")).toHaveCSS("opacity", "0");
+  await expect(email).toHaveValue("");
+  await expect(email).not.toHaveAttribute("data-written", "true");
+});
+
 test("retires the preview when a framework removes the dialog", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "plain/contact.html");
   await page.evaluate(() => {
