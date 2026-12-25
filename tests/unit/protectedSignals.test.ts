@@ -24,7 +24,18 @@ describe("protected field signals", () => {
     { name: "verification_code" },
     { label: "Name on card" },
     { label: "Cardholder name" },
-    { label: "PIN" }
+    { label: "PIN" },
+    { label: "Email 2FA code" },
+    { name: "otp1" },
+    { name: "emailOTP6" },
+    { label: "Email confirmation code" },
+    { label: "Código de verificação" },
+    { label: "Número do cartão" },
+    { name: "ccNum" },
+    { name: "cardName" },
+    { label: "Name as it appears on your card" },
+    { sectionHeading: "Credit card details" },
+    { sectionHeading: "Bank account" }
   ])("keeps a manual correction from enabling %o", (signals) => {
     const corrected = recomputePlanEntry({ ...contact, ...signals }, QA_PROFILE, "en", {
       profileKey: "identity.givenName", transform: "none"
@@ -36,6 +47,10 @@ describe("protected field signals", () => {
     [{ name: "_gotcha" }, "honeypot"],
     [{ name: "contact_honeypot" }, "honeypot"],
     [{ name: "emailDoNotFill" }, "honeypot"],
+    [{ label: "Leave this blank" }, "honeypot"],
+    [{ name: "email", label: "Leave this field empty" }, "honeypot"],
+    [{ label: "Don’t fill this in" }, "honeypot"],
+    [{ name: "aceitoOsTermos" }, "consent"],
     [{ label: "入力しない" }, "honeypot"],
     [{ name: "privacyConsent" }, "consent"],
     [{ label: "同意します" }, "consent"],

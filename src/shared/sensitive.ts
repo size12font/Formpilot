@@ -1,24 +1,24 @@
 import type { FieldDescriptor, SensitiveSemanticType } from "./types";
 
 const SENSITIVE_PATTERNS: Array<[SensitiveSemanticType, RegExp]> = [
-  ["card_number", /\b((?:card|credit|debit|cc) ?(?:number|no)|(?:credit|debit) card|card ?holder|name on (?:the )?card|cc name)\b/i],
+  ["card_number", /\b((?:card|credit|debit|cc) ?(?:number|num|no|name)|(?:credit|debit) card|card ?holder|name (?:as it appears )?on (?:(?:the|your) )?card|n[uú]mero (?:do cart[aã]o|de tarjeta))\b/i],
   ["card_expiry", /\b(expiry|expiration|cc exp|valid thru|valid until|mm\s*\/\s*yy)\b/i],
   ["card_cvc", /\b(cvc2?|cvv2?|csc|security code|card code)\b/i],
   ["iban", /\biban\b/i],
   ["account_number", /\b((?:account|acct) ?(?:number|no)|bank account|account holder)\b/i],
   ["routing_number", /\b(routing ?(?:number|no)|sort code|aba|swift code|bic)\b/i],
   ["password", /\b(pass ?word|pass ?code|pin)\b/i],
-  ["otp", /\b(otp|one ?time|verification code|2fa|mfa|sms code)\b/i]
+  ["otp", /\b(otp\d*|one ?time|(?:verification|confirmation|authentication|sms) code|2 ?fa|mfa|c[oó]digo de (?:verifica[cç][aã]o|verificaci[oó]n))\b/i]
 ];
 
 type Signals = Pick<
   FieldDescriptor,
   "type" | "name" | "domId" | "autocomplete" | "placeholder" | "label" | "nearbyText"
->;
+> & Partial<Pick<FieldDescriptor, "sectionHeading">>;
 
 // Field identifiers often use camelCase, snake_case or hyphens in place of spaces.
 export function signalText(field: Signals): string {
-  return [field.name, field.domId, field.autocomplete, field.placeholder, field.label, field.nearbyText]
+  return [field.name, field.domId, field.autocomplete, field.placeholder, field.label, field.nearbyText, field.sectionHeading]
     .filter(Boolean)
     .join(" ")
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")

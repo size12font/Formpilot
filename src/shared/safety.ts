@@ -5,7 +5,7 @@ import type {
   SafetyDecision
 } from "./types";
 
-const HONEYPOT = /\b(leave (?:this )?field blank|do not fill|don'?t fill|honey ?pot|bot ?trap|spam ?trap|gotcha|dejar en blanco|deixe em branco)\b|入力しない|입력하지 마세요|لا تملأ/i;
+const HONEYPOT = /\b(leave (?:(?:this |the )?field |this )?(?:blank|empty)|do not fill|don['’]?t fill|honey ?pot|bot ?trap|spam ?trap|gotcha|dejar en blanco|deixe em branco)\b|入力しない|입력하지 마세요|لا تملأ/i;
 const CONSENT = /\b(consent|terms(?: and conditions)?|privacy(?: policy)?|acepto|autorizo|pol[ií]tica de privacidad|datenschutz|bedingungen|consenso|termos|privacidade)\b|同意|プライバシー|개인정보|ยินยอม|ความเป็นส่วนตัว/i;
 const MARKETING = /\b(marketing|newsletter|promotional|promotions|receive (?:relevant )?content|commercial messages|publicidad|mercadotecnia|bolet[ií]n|werbung|promozion|pemasaran|quảng cáo)\b|การตลาด/i;
 
@@ -23,7 +23,7 @@ export function safetyDecision(
   if (field.safetySignals?.some((signal) => signal !== "visible")) return blocked("hidden");
 
   if (field.type?.toLowerCase() === "hidden") return blocked("hidden");
-  const text = `${signalText(field)} ${field.sectionHeading ?? ""}`;
+  const text = signalText(field);
   if (HONEYPOT.test(text)) return blocked("honeypot");
   if (MARKETING.test(text)) return blocked("marketing");
   if (CONSENT.test(text)) return blocked("consent");
