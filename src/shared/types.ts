@@ -210,7 +210,12 @@ export interface FillPlan {
   createdAt: number;
   visionUsed: boolean;
   entries: FillPlanEntry[];
-  forms?: Array<{ key: string; label: string; fieldCount: number }> | undefined;
+  forms?: Array<{
+    key: string;
+    label: string;
+    fieldCount: number;
+    embeddedOrigin?: string | undefined;
+  }> | undefined;
   selectedFormKey?: string | undefined;
 }
 

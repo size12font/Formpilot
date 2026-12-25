@@ -132,6 +132,7 @@ test("fills top and cross-origin child frames without collisions", async ({
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/frames/top.html"
   );
+  await page.setViewportSize({ width: 320, height: 480 });
   const popup = await page.context().newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
   await popup.getByRole("button", { name: "Preview this form" }).click();
@@ -144,6 +145,8 @@ test("fills top and cross-origin child frames without collisions", async ({
   await focusButton(page, "Close preview");
   await page.keyboard.press("Tab");
   await page.keyboard.press("h"); // The embedded form starts with its http origin.
+  expect((await focusButton(page, "Fill (1)")).description?.value)
+    .toBe("Embedded form on http://localhost:8766");
   await fill(page, 1, "Filled and verified 1 field.");
   await expect(child!.locator("#child-email")).toHaveValue("avery.example@example.com");
 });

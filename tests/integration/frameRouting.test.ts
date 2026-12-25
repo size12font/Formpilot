@@ -74,6 +74,13 @@ describe("frame coordinator", () => {
     ]);
   });
 
+  it("never infers a frame's origin from a URL when Chrome withholds it", async () => {
+    const contexts = await chrome.runtime.getContexts({});
+    delete contexts[1]!.documentOrigin;
+    vi.mocked(chrome.runtime.getContexts).mockImplementationOnce(async () => contexts);
+    expect((await frameContexts(7))[1]?.origin).toBe("null");
+  });
+
   it("targets each document and globalizes duplicate local IDs", async () => {
     const extractions = await extractAllFrames(7, "request-1");
     expect(extractions.flatMap((item) => item.fields.map((field) => field.id))).toEqual([

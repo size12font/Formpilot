@@ -70,12 +70,15 @@ async function aggregatePlan(
   const canCapture = extractions.length === 1 && extractions[0]?.layout?.hasChildren === false &&
     extractions[0]?.fields.every((field) => safetyDecision(field).action === "allow");
   const screenshot = canCapture ? await captureViewport(tab) : undefined;
+  const topOrigin = extractions.find(({ frame }) => frame.isTop)?.frame.origin ?? "null";
   const plans = await Promise.all(
     extractions.map((extraction) =>
       createFillPlan({
         fields: extraction.fields,
         profile,
         url: extraction.url,
+        frameOrigin: extraction.frame.origin,
+        ...(!extraction.frame.isTop && { topOrigin }),
         pageLang: extraction.pageLang,
         pageTitle: extraction.pageTitle,
         ...(extraction.frame.isTop && screenshot ? { screenshot } : {})
@@ -90,14 +93,16 @@ async function aggregatePlan(
     const frame = extractions[index]!.frame;
     return (plan.forms ?? []).map((form, position) => {
       const label = form.label === form.key ? `Form ${position + 1}` : form.label;
-      return { ...form, label: frame.isTop ? label : `${frame.origin} · ${label}` };
+      return { ...form, label, ...(!frame.isTop && { embeddedOrigin: frame.origin }) };
     });
   });
   const available = new Set(entries.filter((entry) => entry.status === "ready").map((entry) => entry.formKey));
   const preferred = plans.find((_, index) => extractions[index]?.frame.frameId === preferredFrameId);
-  const selectedFormKey = [preferred, ...plans].find((plan) =>
-    plan?.selectedFormKey && available.has(plan.selectedFormKey)
-  )?.selectedFormKey ?? forms[0]?.key;
+  // A context-menu request inside a frame is explicit. Never substitute
+  // another site's form just because it has more automatic matches.
+  const selectedFormKey = preferred?.selectedFormKey ??
+    plans.find((plan) => plan.selectedFormKey && available.has(plan.selectedFormKey))?.selectedFormKey ??
+    plans.find((plan) => plan.forms?.length)?.selectedFormKey;
   return {
     signature,
     createdAt: Date.now(),
@@ -128,6 +133,11 @@ async function handleFillRequest(
     if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
     const top = extractions.find((extraction) => extraction.frame.isTop);
     if (!top) return unavailable("Open a web page with a form and try again.");
+    if (preferredFrameId !== undefined && !extractions.some((extraction) =>
+      extraction.frame.frameId === preferredFrameId && extraction.fields.length
+    )) {
+      return unavailable("No fields found here. Open the form and try again.", "no-fillable-fields", extractions);
+    }
     const fields = extractions.flatMap((extraction) => extraction.fields);
     if (!fields.length) {
       return unavailable("No fields found. Open the form or its next step and try again.", "no-fillable-fields", extractions);
@@ -418,7 +428,7 @@ export function setupBackground(): void {
     if (message.kind === "REQUEST_FILL") {
       void (message.tabId !== undefined
         ? chrome.tabs.get(message.tabId).then((tab) => handleFillRequest(tab))
-        : handleFillRequest(sender.tab, sender.frameId)
+        : handleFillRequest(sender.tab)
       ).catch(() => unavailable("Could not read this page. Reload it and try again.")).then(sendResponse);
       return true;
     }

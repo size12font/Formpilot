@@ -73,6 +73,7 @@ function Overlay(props: OverlayProps) {
   const [selectedFormKey, setSelectedFormKey] = useState(
     props.plan.selectedFormKey ?? forms[0]?.key
   );
+  const embeddedOrigin = forms.find((form) => form.key === selectedFormKey)?.embeddedOrigin;
   const visibleRows = rows.filter((row) => !selectedFormKey || row.formKey === selectedFormKey);
   const selected = visibleRows.filter((row) => row.enabled && row.status === "ready");
   const invalid = selected.some((row) => editError(row));
@@ -199,6 +200,13 @@ function Overlay(props: OverlayProps) {
           </button>
         )}
       </header>
+      {embeddedOrigin && (
+        <p class="fp-origin" id="fp-origin" aria-live="polite">
+          {embeddedOrigin === "null"
+            ? "Chrome can’t identify the site behind this embedded form. Check it before filling."
+            : <>Embedded form on <bdi dir="ltr">{embeddedOrigin}</bdi></>}
+        </p>
+      )}
       <div class="fp-rows" ref={list}>
         {forms.length > 1 && (
           <label class="fp-form-select">
@@ -208,7 +216,10 @@ function Overlay(props: OverlayProps) {
               setNotice(undefined);
             }}>
               {forms.map((form) => (
-                <option value={form.key} key={form.key}>{form.label} ({form.fieldCount})</option>
+                <option value={form.key} key={form.key}>
+                  {form.embeddedOrigin && `${form.embeddedOrigin === "null" ? "Unknown site" : form.embeddedOrigin} · `}
+                  {form.label} ({form.fieldCount})
+                </option>
               ))}
             </select>
           </label>
@@ -288,7 +299,8 @@ function Overlay(props: OverlayProps) {
         {corrections.length > 0 && (
           <button type="button" onClick={save} disabled={busy}>Save matches</button>
         )}
-        <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}>
+        <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}
+          aria-describedby={embeddedOrigin ? "fp-origin" : undefined}>
           Fill ({selected.length})
         </button>
       </footer>
@@ -364,6 +376,8 @@ const STYLE = `
   .fp-check input { margin: 2px; accent-color: #2563eb; }
   .fp-form-select { min-width: 0; display: grid; gap: 5px; font-weight: 650; }
   .fp-form-select select { min-width: 0; padding: 8px; }
+  .fp-origin { background: #fffbeb; color: #78350f; padding: 8px 12px; margin: 0; overflow-wrap: anywhere; }
+  .fp-origin bdi { font-weight: 650; }
   .fp-protected { display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; background: #f8fafc; color: #475569; }
   .fp-protected span:last-child { text-align: right; }
   .fp-message { padding: 9px 12px; color: #1e40af; background: #eff6ff; margin: 0; }

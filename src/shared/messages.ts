@@ -134,7 +134,9 @@ export const FillPlanSchema = z.object({
   createdAt: z.number(),
   visionUsed: z.boolean(),
   entries: z.array(FillPlanEntrySchema),
-  forms: z.array(z.object({ key: z.string(), label: z.string(), fieldCount: z.number() })).optional(),
+  forms: z.array(z.object({
+    key: z.string(), label: z.string(), fieldCount: z.number(), embeddedOrigin: z.string().optional()
+  })).optional(),
   selectedFormKey: z.string().optional()
 });
 const MappingCorrectionSchema = z.object({

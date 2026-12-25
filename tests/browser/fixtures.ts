@@ -62,6 +62,7 @@ export async function focusButton(page: Page, name: string) {
   expect(button?.backendDOMNodeId, `Accessible button ${name}`).toBeDefined();
   await cdp.send("DOM.focus", { backendNodeId: button!.backendDOMNodeId! });
   await cdp.detach();
+  return button!;
 }
 
 export async function fill(page: Page, count: number, outcome: string) {

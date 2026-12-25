@@ -24,18 +24,11 @@ export function registerFrameContext(input: {
     frameId: input.frameId,
     documentId: input.documentId,
     url,
-    origin: input.origin ?? urlOrigin(url),
+    // A sandboxed document can have a normal URL and an opaque origin.
+    origin: input.origin || "null",
     isTop: input.frameId === 0
   });
   registeredFrames.set(input.tabId, frames);
-}
-
-function urlOrigin(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return "null";
-  }
 }
 
 function contextFrame(context: chrome.runtime.ExtensionContext): FrameRef | null {
@@ -45,7 +38,7 @@ function contextFrame(context: chrome.runtime.ExtensionContext): FrameRef | null
     frameId: context.frameId,
     documentId: context.documentId,
     url,
-    origin: context.documentOrigin ?? urlOrigin(url),
+    origin: context.documentOrigin || "null",
     isTop: context.frameId === 0
   };
 }
