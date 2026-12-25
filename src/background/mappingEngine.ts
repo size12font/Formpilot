@@ -417,6 +417,7 @@ function entryFromCandidate(
     ...(field.ref ? { ref: field.ref } : {}),
     ...(field.formKey ? { formKey: field.formKey } : {}),
     ...(field.controlKind ? { controlKind: field.controlKind } : {}),
+    ...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     profileKey: candidate.profileKey,
     transform,
     confidence: candidate.confidence,

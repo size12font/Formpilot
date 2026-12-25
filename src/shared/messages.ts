@@ -124,6 +124,7 @@ const FillPlanEntrySchema = z.object({
   ]),
   blockReason: BlockReasonSchema.optional(),
   warning: z.string().optional(),
+  maxLength: z.number().optional(),
   label: z.string().nullable().optional(),
   selectedOptionValue: z.string().optional()
 });

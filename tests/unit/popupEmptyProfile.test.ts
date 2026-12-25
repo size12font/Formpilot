@@ -66,3 +66,18 @@ it("clears stale success state and re-enables preview after a disconnected port"
   expect(document.querySelector("main")?.dataset.requestId).toBe("");
   expect(document.querySelector('[role="status"]')?.textContent).toMatch(/Reload/);
 });
+
+it.each([
+  [{ skippedPrefilled: 2 }, "already have values"],
+  [{ skippedPrefilled: 1, skippedSensitive: 1 }, "No eligible fields"],
+  [{ lowConfidence: 1, skippedSensitive: 1 }, "Choose a profile field"]
+])("explains what to do when no fields are ready", async (counts, hint) => {
+  vi.mocked(loadProfile).mockResolvedValue({ ...empty, profile: QA_PROFILE });
+  sendMessage.mockResolvedValueOnce({
+    ok: true, message: "Preview ready.",
+    diagnostics: { ready: 0, extractedFields: 2, ...counts }
+  });
+  const button = await mount();
+  await act(async () => { button.click(); });
+  await vi.waitFor(() => expect(document.querySelector(".hint")?.textContent).toContain(hint));
+});

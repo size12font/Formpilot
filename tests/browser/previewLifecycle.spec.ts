@@ -259,3 +259,46 @@ test("retires the preview when a framework removes the dialog", async ({ openTar
   await page.locator("dialog").evaluate((dialog) => dialog.remove());
   await expect.poll(() => requestCount(popup)).toBe(0);
 });
+
+test("takes keyboard users to a missed match and blocks overlong edits before filling", async ({
+  openTarget, extensionId
+}) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form>
+      <label>First name<input maxlength="5"></label>
+      ${'<label>Existing answer<input value="Keep"></label>'.repeat(8)}
+      <label>Special request<input name="request"></label>
+    </form>`;
+  });
+  await preview(page, extensionId, tabId);
+  const cdp = await page.context().newCDPSession(page);
+  const controls = async () => (await cdp.send("Accessibility.getFullAXTree")).nodes;
+  const jump = async (count: number) => {
+    await focusButton(page, `Next issue (${count})`);
+    await page.keyboard.press("Enter");
+    return (await controls()).find((node) =>
+      node.properties?.some((prop) => prop.name === "focused" && prop.value.value) &&
+      ["combobox", "textbox"].includes(node.role?.value)
+    );
+  };
+  expect((await jump(1))?.name?.value).toBe("Profile field for Special request");
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab"); // Next issue
+  await page.keyboard.press("Tab"); // Checkbox
+  await page.keyboard.press("Tab"); // Value
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Too long");
+  const fillButton = (await controls()).find((node) => node.name?.value === "Fill (1)");
+  expect(fillButton?.properties?.some((prop) => prop.name === "disabled" && prop.value.value)).toBe(true);
+  const invalid = await jump(2);
+  expect(invalid?.name?.value).toBe("Value for First name");
+  expect(invalid?.description?.value).toContain("at most 5 characters");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Sam");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("input").first()).toHaveValue("Sam");
+  await expect(page.locator("input").last()).toHaveValue("");
+  await cdp.detach();
+});

@@ -27,18 +27,32 @@ const outcomes = {
   failed: "Could not verify",
   invalid: "Check format",
   detached: "Field removed",
-  blocked: "Skipped",
+  blocked: "Field changed",
   unsupported: "Fill manually"
 };
+
+function editError(row: RowState): string | undefined {
+  if (row.status !== "ready" || !row.enabled) return;
+  if (!row.value.trim()) return "Enter a value or uncheck this field.";
+  if (row.maxLength !== undefined && row.value.length > row.maxLength) {
+    return `Use at most ${row.maxLength} characters or uncheck this field.`;
+  }
+}
+
+function needsReview(row: RowState): boolean {
+  if (row.result) return row.result !== "ok";
+  if (row.edited && row.profileKey === "SKIP") return false;
+  return row.status === "low-confidence" || row.status === "unresolved-option" || Boolean(editError(row));
+}
 
 function statusLabel(row: RowState): string {
   if (row.result) return outcomes[row.result];
   if (row.status === "skipped-sensitive") return "Protected";
   if (row.status === "skipped-prefilled") return "Already filled";
   if (row.status === "blocked") return "Fill manually";
-  if (row.status === "low-confidence") return "Choose a field";
+  if (row.status === "low-confidence") return row.edited && row.profileKey === "SKIP" ? "Skipped" : "No match";
   if (row.status === "unresolved-option") return "No matching option";
-  if (!row.value.trim()) return "Empty";
+  if (editError(row)) return "Check value";
   return row.enabled ? "Ready" : "Skipped";
 }
 
@@ -60,9 +74,21 @@ function Overlay(props: OverlayProps) {
     props.plan.selectedFormKey ?? forms[0]?.key
   );
   const visibleRows = rows.filter((row) => !selectedFormKey || row.formKey === selectedFormKey);
-  const selected = visibleRows.filter((row) =>
-    row.enabled && row.status === "ready" && row.value.trim() && row.result !== "ok"
-  );
+  const selected = visibleRows.filter((row) => row.enabled && row.status === "ready");
+  const invalid = selected.some((row) => editError(row));
+  const issues = visibleRows.filter(needsReview);
+  const list = useRef<HTMLDivElement>(null);
+  const lastIssue = useRef<string>();
+  const nextIssue = () => {
+    const index = issues.findIndex((row) => row.fieldId === lastIssue.current);
+    const target = issues[(index + 1) % issues.length];
+    if (!target) return;
+    lastIssue.current = target.fieldId;
+    const row = list.current?.querySelectorAll<HTMLElement>(".fp-row")[visibleRows.indexOf(target)];
+    const control = row?.querySelector<HTMLElement>('[aria-invalid="true"],select');
+    row?.scrollIntoView({ block: "center" });
+    control?.focus({ preventScroll: true });
+  };
   const corrections = visibleRows.filter((row) => row.edited && row.status === "ready");
 
   const updateRow = (fieldId: string, patch: Partial<RowState>) => {
@@ -92,6 +118,7 @@ function Overlay(props: OverlayProps) {
   };
 
   const fill = async () => {
+    if (invalid || !selected.length || busy) return;
     setBusy(true);
     setNotice({ message: "Filling and checking the selected fields…" });
     try {
@@ -106,7 +133,7 @@ function Overlay(props: OverlayProps) {
         return { ...row, result, enabled: false };
       }));
       setNotice(left
-        ? { message: `Verified ${count} of ${selected.length}. Check the flagged fields on the page.`, error: true }
+        ? { message: `Verified ${count} of ${selected.length}. Review the flagged fields before submitting.`, error: true }
         : { message: `Filled and verified ${count} ${count === 1 ? "field" : "fields"}. Review the page before submitting.` }
       );
     } catch {
@@ -135,13 +162,19 @@ function Overlay(props: OverlayProps) {
     }
   };
 
-  const guidance = selected.length
-    ? corrections.length
-      ? "This choice applies once. Save matches to reuse it on this form."
-      : "Only checked fields will be filled. You decide when to submit."
-    : visibleRows.some((row) => row.status === "ready" && !row.result)
-      ? "Select a field with a value to fill it."
-      : "No fields selected. Review the matches or open a new preview on the next step.";
+  function guidance() {
+    if (invalid) return "Correct or uncheck the flagged values before filling.";
+    if (corrections.length) return "Changes apply once. Save matches to reuse the field choices.";
+    if (selected.length) return "Only checked fields will be filled. You decide when to submit.";
+    if (issues.length) return "Choose a profile field to preview a match, or complete the form yourself.";
+    if (visibleRows.every((row) => row.status === "skipped-prefilled" || row.result === "ok")) {
+      return "These fields already have values. FormPilot will leave them alone.";
+    }
+    if (visibleRows.some((row) => row.status === "ready" && !row.result)) {
+      return "Check a field to include it in this fill.";
+    }
+    return "Nothing to fill here. Complete any remaining fields on the page.";
+  }
 
   return (
     <section class="fp-panel" role="dialog" aria-label="FormPilot preview"
@@ -160,8 +193,13 @@ function Overlay(props: OverlayProps) {
           <p>{forms.length === 1 ? forms[0]?.label : "Review your matches"}</p>
         </div>
         <button class="fp-icon" type="button" onClick={props.onCancel} aria-label="Close preview">×</button>
+        {issues.length > 0 && (visibleRows.length > 5 || invalid || issues.some((row) => row.result)) && (
+          <button class="fp-review" type="button" disabled={busy} onClick={nextIssue}>
+            Next issue ({issues.length})
+          </button>
+        )}
       </header>
-      <div class="fp-rows">
+      <div class="fp-rows" ref={list}>
         {forms.length > 1 && (
           <label class="fp-form-select">
             Form
@@ -180,6 +218,8 @@ function Overlay(props: OverlayProps) {
           const locked = row.status.startsWith("skipped-") || row.status === "blocked";
           const disabled = busy || row.result === "ok";
           const status = statusLabel(row);
+          const error = editError(row);
+          const description = error || row.warning ? `status-${index} warning-${index}` : `status-${index}`;
           if (locked) return (
             <div class="fp-row fp-protected" key={row.fieldId}>
               <span>{label}</span><span>{status}</span>
@@ -187,7 +227,7 @@ function Overlay(props: OverlayProps) {
           );
           return (
             <article
-              class={`fp-row fp-${row.result ?? row.status}`}
+              class={`fp-row fp-${error ? "invalid" : row.result ?? row.status}`}
               key={row.fieldId}
               onMouseEnter={() => props.onHighlight(row.fieldId)}
               onMouseLeave={() => props.onHighlight(null)}
@@ -198,6 +238,7 @@ function Overlay(props: OverlayProps) {
                 <input
                   type="checkbox"
                   checked={row.enabled}
+                  aria-describedby={description}
                   disabled={disabled || row.status !== "ready"}
                   onChange={(event) => updateRow(row.fieldId, { enabled: event.currentTarget.checked })}
                 />
@@ -206,7 +247,8 @@ function Overlay(props: OverlayProps) {
               {row.status === "ready" && <input
                 class="fp-value"
                 aria-label={`Value for ${label}`}
-                aria-describedby={`status-${index}`}
+                aria-describedby={description}
+                aria-invalid={Boolean(error)}
                 autoComplete="off"
                 spellcheck={false}
                 value={row.value}
@@ -214,12 +256,13 @@ function Overlay(props: OverlayProps) {
                 readOnly={Boolean(row.selectedOptionValue)}
                 onInput={(event) => updateRow(row.fieldId, { value: event.currentTarget.value })}
               />}
-              {row.warning && <p class="fp-warning">
-                {row.warning === "too-long" ? "Too long for this field. Enter a shorter value on the page." : "Check the format before filling."}
+              {(error || row.warning) && <p class="fp-warning" id={`warning-${index}`}>
+                {error ?? (row.warning === "too-long" ? "Too long for this field. Enter a shorter value on the page." : "Check the format before filling.")}
               </p>}
               <div class="fp-meta">
                 <select
                   aria-label={`Profile field for ${label}`}
+                  aria-describedby={description}
                   value={row.profileKey}
                   disabled={disabled}
                   onChange={(event) => void correctProfileKey(row, event.currentTarget)}
@@ -237,15 +280,15 @@ function Overlay(props: OverlayProps) {
           );
         })}
       </div>
-      <p ref={summary} tabIndex={-1} role="status" aria-live="polite" class={notice?.error ? "fp-message fp-error" : "fp-message"}>
-        {notice?.message ?? guidance}
+      <p ref={summary} tabIndex={-1} role="status" aria-live="polite" class={notice?.error || invalid ? "fp-message fp-error" : "fp-message"}>
+        {notice?.message ?? guidance()}
       </p>
       <footer class="fp-actions">
         <button type="button" onClick={props.onCancel}>Close</button>
         {corrections.length > 0 && (
           <button type="button" onClick={save} disabled={busy}>Save matches</button>
         )}
-        <button class="fp-primary" type="button" onClick={fill} disabled={busy || !selected.length}>
+        <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}>
           Fill ({selected.length})
         </button>
       </footer>
@@ -281,7 +324,9 @@ const STYLE = `
     padding: 10px 12px;
     border-bottom: 1px solid #e5e7eb;
   }
-  .fp-header div { min-width: 0; }
+  .fp-header div { min-width: 0; flex: 1; }
+  .fp-header .fp-icon { order: 1; }
+  .fp-review { color: #92400e; background: #fffbeb; border-color: #fcd34d; font-weight: 600; font-size: 12px; }
   .fp-header p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
   .fp-header button { flex-shrink: 0; }
   .fp-actions { flex-wrap: wrap; border-top: 1px solid #e5e7eb; border-bottom: 0; }
@@ -307,11 +352,11 @@ const STYLE = `
     display: grid;
     gap: 8px;
   }
-  .fp-row { min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; display: grid; gap: 7px; }
+  .fp-row { grid-template-columns: minmax(0, 1fr); min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; display: grid; gap: 7px; }
   .fp-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; font-weight: 650; }
   .fp-check span { min-width: 0; overflow-wrap: anywhere; }
   .fp-value { width: 100%; box-sizing: border-box; padding: 7px 8px; }
-  .fp-meta { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+  .fp-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
   .fp-meta select { min-width: 0; width: 100%; padding: 6px 7px; }
   .fp-meta span { color: #4b5563; font-size: 12px; }
   :focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
@@ -326,8 +371,14 @@ const STYLE = `
   .fp-ok .fp-meta span { color: #166534; }
   .fp-error { color: #991b1b; background: #fef2f2; }
   .fp-ok { border-color: #16a34a; }
-  .fp-cleared, .fp-failed, .fp-invalid, .fp-detached { border-color: #dc2626; }
+  .fp-cleared, .fp-failed, .fp-invalid, .fp-detached, .fp-blocked, .fp-unsupported { border-color: #dc2626; }
   .fp-mismatch, .fp-unresolved-option, .fp-low-confidence { border-color: #d97706; }
+  .fp-value[aria-invalid="true"] { border-color: #dc2626; }
+  @media (max-width: 340px) {
+    .fp-meta { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .fp-actions { padding: 8px; gap: 4px; }
+    .fp-actions button { padding: 7px 6px; }
+  }
 `;
 
 let cleanup: (() => void) | undefined;

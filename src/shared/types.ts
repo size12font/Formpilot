@@ -199,6 +199,7 @@ export interface FillPlanEntry {
   status: EntryStatus;
   blockReason?: SafetyBlockReason | undefined;
   warning?: string | undefined;
+  maxLength?: number | undefined;
   label?: string | null | undefined;
   selectedOptionValue?: string | undefined;
 }

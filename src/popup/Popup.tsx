@@ -64,13 +64,18 @@ export function Popup() {
 
   const [instruction, action] = steps[step];
   const status = busy ? "Reading page" : response?.message ?? "Ready";
-  const hint = step === "ready"
-    ? response?.ok
-      ? response.diagnostics?.ready
-        ? "Close this popup to review the fields on the page."
-        : "No automatic matches. Choose a profile field in the preview where available."
-      : "FormPilot fills only checked fields and never submits."
-    : "Your profile stays in this browser.";
+  function hint() {
+    if (step !== "ready") return "Your profile stays in this browser.";
+    if (!response?.ok) return "FormPilot fills only checked fields and never submits.";
+    const stats = response.diagnostics;
+    if (stats?.ready) return "Close this popup to review the fields on the page.";
+    if (stats && !stats.lowConfidence && !stats.unresolvedOption) {
+      return stats.skippedPrefilled === stats.extractedFields
+        ? "The fields already have values. FormPilot will leave them alone."
+        : "No eligible fields. Protected fields and existing answers stay unchanged.";
+    }
+    return "No automatic matches. Choose a profile field in the preview.";
+  }
 
   return (
     <main
@@ -87,7 +92,7 @@ export function Popup() {
         <p role="status" aria-live="polite">
           {busy ? "Looking for fields on this page…" : response?.message ?? instruction}
         </p>
-        <div class="hint">{hint}</div>
+        <div class="hint">{hint()}</div>
       </div>
       <button class="primary" type="button" onClick={preview} disabled={step === "loading" || busy}>
         {busy ? "Reading page…" : response?.ok && step === "ready" ? "Refresh preview" : action}
