@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type Dispatch, type StateUpdater } from "preact/hooks";
-import { cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, isProfileDate, parseProfile } from "../shared/profile";
+import { cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, isProfileDate, parseProfile, recordSuffix } from "../shared/profile";
 import {
   DEFAULT_SETTINGS,
   deleteProfile,
@@ -389,11 +389,6 @@ function patchEntry<T>(items: T[], index: number, fallback: T, patch: Partial<T>
   return next;
 }
 
-function entryLabel(label: string, index: number, total: number): string {
-  if (total === 1) return "";
-  return ` ${index + 1}${label ? ` (${label})` : ""}`;
-}
-
 function DateField({ label, value = "", update }: {
   label: string;
   value: string | undefined;
@@ -490,7 +485,7 @@ function ProfileFields({ profile, setProfile, expanded }: {
           </label>
           {emails.map((email, index) => (
             <label key={index}>
-              Email{entryLabel(email.label, index, emails.length)}
+              Email{recordSuffix(email.label, index, emails.length)}
               <input type="email" value={email.value} onInput={(event) => updateEmail(index, event.currentTarget.value)} />
             </label>
           ))}
@@ -498,11 +493,11 @@ function ProfileFields({ profile, setProfile, expanded }: {
         {phones.map((phone, index) => (
           <div class="grid" key={index}>
             <label>
-              Phone country code{entryLabel(phone.label, index, phones.length)}
+              Phone country code{recordSuffix(phone.label, index, phones.length)}
               <input type="tel" placeholder="+351" value={phone.countryCode} onInput={(event) => updatePhone(index, { countryCode: event.currentTarget.value })} />
             </label>
             <label>
-              Phone number{entryLabel(phone.label, index, phones.length)}
+              Phone number{recordSuffix(phone.label, index, phones.length)}
               <input type="tel" value={phone.number} onInput={(event) => updatePhone(index, { number: event.currentTarget.value })} />
             </label>
           </div>
@@ -535,7 +530,7 @@ function ProfileFields({ profile, setProfile, expanded }: {
 
       {addresses.map((address, index) => (
         <details key={index} open={expanded.addresses[index] ?? false}>
-          <summary>Address{entryLabel(address.label, index, addresses.length)}</summary>
+          <summary>Address{recordSuffix(address.label, index, addresses.length)}</summary>
           <div class="grid">
             <label>
               Street

@@ -74,6 +74,12 @@ export function cloneEmptyProfile(): Profile {
   return JSON.parse(JSON.stringify(EMPTY_PROFILE)) as Profile;
 }
 
+// Keep the editor and preview in sync even when several records share a label.
+export function recordSuffix(label: string, index: number, total: number): string {
+  if (total === 1) return "";
+  return ` ${index + 1}${label.trim() ? ` (${label.trim()})` : ""}`;
+}
+
 export function flattenProfile(profile: Profile): ProfileField[] {
   const fields: ProfileField[] = [];
   const push = (key: string, label: string, value: unknown) => {
@@ -92,28 +98,31 @@ export function flattenProfile(profile: Profile): ProfileField[] {
   push("identity.nationality", "Nationality", profile.identity.nationality);
   push("identity.placeOfBirth", "Place of birth", profile.identity.placeOfBirth);
 
-  profile.contact.emails.forEach((email, index) => {
-    push(`contact.emails[${index}].value`, `${email.label} email`, email.value);
+  profile.contact.emails.forEach((email, index, emails) => {
+    const suffix = recordSuffix(email.label, index, emails.length);
+    push(`contact.emails[${index}].value`, suffix ? `Email${suffix}` : `${email.label} email`, email.value);
   });
-  profile.contact.phones.forEach((phone, index) => {
+  profile.contact.phones.forEach((phone, index, phones) => {
     const number = phone.number.trim();
     if (!number) return;
     const code = phone.countryCode.trim();
+    const suffix = recordSuffix(phone.label, index, phones.length);
     push(
       `contact.phones[${index}].number`,
-      `${phone.label} phone`,
+      suffix ? `Phone number${suffix}` : `${phone.label} phone`,
       number.startsWith("+") ? number : `${code}${number}`
     );
     push(
       `contact.phones[${index}].countryCode`,
-      `${phone.label} phone country code`,
+      suffix ? `Phone country code${suffix}` : `${phone.label} phone country code`,
       number.startsWith("+") && !number.startsWith(code) ? "" : code
     );
   });
 
-  profile.addresses.forEach((address, index) => {
+  profile.addresses.forEach((address, index, addresses) => {
     const prefix = `addresses[${index}]`;
-    const label = address.label;
+    const suffix = recordSuffix(address.label, index, addresses.length);
+    const label = suffix ? `Address${suffix}` : address.label;
     push(`${prefix}.street`, `${label} street`, address.street);
     push(`${prefix}.streetNumber`, `${label} street number`, address.streetNumber);
     push(`${prefix}.line2`, `${label} address line 2`, address.line2);

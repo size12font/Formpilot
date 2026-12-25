@@ -284,6 +284,23 @@ describe("profile editor", () => {
     expect(await getProfile()).toEqual(profile);
   });
 
+  it("uses the editor's record numbers in the preview when imported labels repeat", async () => {
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "primary", value: "other@example.invalid" });
+    profile.contact.phones.push({ label: "mobile", countryCode: "+1", number: "2025550197" });
+    profile.addresses.push({ ...profile.addresses[0]!, city: "Other" });
+    await openEditor();
+    await importProfile(profile);
+    const labels = new Map(flattenProfile(profile).map(({ key, label }) => [key, label]));
+    for (const index of [0, 1]) {
+      const email = labels.get(`contact.emails[${index}].value`)!;
+      const phone = labels.get(`contact.phones[${index}].number`)!;
+      expect(field(email).value).toBe(profile.contact.emails[index]!.value);
+      expect(field(phone).value).toBe(profile.contact.phones[index]!.number);
+      expect(labels.get(`addresses[${index}].city`)).toBe(`Address ${index + 1} (home) city`);
+    }
+  });
+
   it("forgets the previous profile's saved matches only when the import is committed", async () => {
     const matches = [{ profileKey: "contact.emails[0].value" }];
     await saveProfile(QA_PROFILE);
