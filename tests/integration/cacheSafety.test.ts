@@ -56,6 +56,17 @@ describe("cache v2", () => {
     ]);
   });
 
+  it("marks only explicit corrections as saved matches in the preview", async () => {
+    const options = { fields: [field], profile: QA_PROFILE, url: "https://example.test/", pageLang: "en", pageTitle: "" };
+    const { signature } = await createFillPlan(options);
+    await saveMappings(signature, [field], [entry], "verified-auto");
+    expect((await createFillPlan(options)).entries[0]?.savedMatch).toBeUndefined();
+    await saveMappings(signature, [field], [entry], "manual");
+    expect((await createFillPlan(options)).entries[0]?.savedMatch).toBe(true);
+    expect((await createFillPlan({ ...options, fields: [{ ...field, currentValue: "prefilled" }] }))
+      .entries[0]?.savedMatch).toBeUndefined();
+  });
+
   it("keeps manual corrections when an older preview verifies a different match", async () => {
     await saveMappings("signature", [field], [
       { fieldId: "email", profileKey: "custom.department", transform: "none" }

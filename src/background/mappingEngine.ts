@@ -598,7 +598,8 @@ export async function createFillPlan(options: {
   const entries = options.fields.map((field, index) => {
     const previous = saved.get(field.id);
     const candidate = previous?.manual ? previous : refinedCandidates[index]!;
-    return entryFromCandidate(field, options.profile, options.pageLang, candidate);
+    const entry = entryFromCandidate(field, options.profile, options.pageLang, candidate);
+    return previous?.manual && entry.status === "ready" ? { ...entry, savedMatch: true } : entry;
   });
 
   return {

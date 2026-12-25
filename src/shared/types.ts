@@ -190,6 +190,7 @@ export type EntryStatus =
 export interface FillPlanEntry {
   fieldId: string;
   newOnStep?: boolean | undefined;
+  savedMatch?: boolean | undefined;
   signature?: string | undefined;
   ref?: FieldRef | undefined;
   formKey?: string | undefined;

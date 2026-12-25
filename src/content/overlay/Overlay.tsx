@@ -147,7 +147,7 @@ function Overlay(props: OverlayProps) {
       const entry = await props.onCorrect({ fieldId: row.fieldId, profileKey, transform: "none" });
       if (!entry || entry.status === "blocked") throw new Error("Preview unavailable");
       updateRow(row.fieldId, {
-        selectedOptionValue: undefined, warning: undefined,
+        selectedOptionValue: undefined, warning: undefined, savedMatch: false,
         ...entry, enabled: entry.status === "ready", edited: true, textEdited: false
       });
     } catch {
@@ -193,7 +193,7 @@ function Overlay(props: OverlayProps) {
         fieldId, profileKey, transform
       })));
       setRows((current) => current.map((row) =>
-        corrections.includes(row) ? { ...row, edited: false } : row
+        corrections.includes(row) ? { ...row, edited: false, savedMatch: true } : row
       ));
       setNotice({ message: "Saved the field matches for this form. Edited values apply once." });
     } catch {
@@ -276,7 +276,11 @@ function Overlay(props: OverlayProps) {
           const disabled = busy || row.result === "ok";
           const status = row.newOnStep && !row.result ? `New · ${statusLabel(row)}` : statusLabel(row);
           const error = editError(row);
-          const description = error || row.warning ? `status-${index} warning-${index}` : `status-${index}`;
+          const description = [
+            `status-${index}`,
+            (error || row.warning) && `warning-${index}`,
+            row.savedMatch && `saved-${index}`
+          ].filter(Boolean).join(" ");
           const ValueEditor = row.controlKind === "textarea" || row.controlKind === "contenteditable"
             ? "textarea" : "input";
           if (locked) return (
@@ -335,6 +339,7 @@ function Overlay(props: OverlayProps) {
                 </select>
                 <span id={`status-${index}`}>{status}</span>
               </div>
+              {row.savedMatch && <p id={`saved-${index}`}>You saved this match for this form.</p>}
             </article>
           );
         })}
@@ -369,6 +374,7 @@ function Overlay(props: OverlayProps) {
           aria-describedby={embeddedOrigin ? "fp-origin" : undefined}>
           Fill ({selected.length})
         </button>}
+        {minimised && <button class="fp-icon" type="button" onClick={props.onCancel} aria-label="Close preview">×</button>}
       </footer>
     </section>
   );

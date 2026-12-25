@@ -69,6 +69,11 @@ test("shows newly revealed fields without rechecking a skipped one or overwritin
   await expect(region).toHaveValue("My edit");
   await expect(page.locator("[name=email]")).toHaveValue("");
   await expect(page.locator("select")).toHaveValue("US");
+  await focusButton(page, "Minimise preview");
+  await page.keyboard.press("Enter");
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(overlay)).toHaveCount(0);
 });
 
 test("keeps skipped questions unchecked when they return after an intermediate step", async ({
@@ -344,9 +349,11 @@ test("uses a different profile field once unless Save matches is chosen", async 
   await focusButton(page, "Save matches");
   await page.keyboard.press("Enter");
   await expect.poll(cache).toMatchObject([{ mappings: [{ profileKey: "identity.familyName", source: "manual" }] }]);
+  await expectPreviewText(page, "You saved this match for this form.");
   await page.reload();
   await popup.getByRole("button", { name: "Refresh preview" }).click();
   await expect(page.locator(overlay)).toHaveCount(1);
+  await expectPreviewText(page, "You saved this match for this form.");
   await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.locator("#name")).toHaveValue("Example");
 });

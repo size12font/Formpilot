@@ -108,6 +108,7 @@ const TransformSchema = z.enum(TRANSFORMS);
 const FillPlanEntrySchema = z.object({
   fieldId: z.string(),
   newOnStep: z.boolean().optional(),
+  savedMatch: z.boolean().optional(),
   signature: z.string().optional(),
   ref: FieldRefSchema.optional(),
   formKey: z.string().optional(),

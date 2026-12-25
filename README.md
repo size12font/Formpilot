@@ -57,10 +57,15 @@ Open `chrome://extensions` and follow these steps.
    Use **Next issue** when available to jump to a field that needs attention.
    A different dropdown choice applies once unless you choose **Save matches**.
    You can save that choice before or after the fill.
+   The preview identifies matches you saved for this form.
 5. Choose **Fill** and review the verification results.
    FormPilot leaves submission to you.
    Press Escape while the preview has focus to close it.
-6. On a multi-step form, advance the page yourself and preview the next step again.
+6. On a multi-step form, choose **Minimise** if the preview covers the next button.
+   Advance the form yourself, then choose **Review this step**.
+   New questions appear first and previously seen questions start unchecked.
+   Check your choices and choose **Fill** again.
+   If the site opens another page or replaces the form, start a fresh preview.
 
 ## Local profile
 
@@ -76,7 +81,7 @@ Expand the optional sections to add personal details, addresses, documents, work
 When importing JSON, review any additional contacts and addresses before saving.
 Saving an import replaces your profile and clears saved matches.
 Automatic suggestions use the primary email, phone and address in each group, or the first entry if none is marked primary.
-If several entries in a group are marked primary, choose the record yourself.
+If several entries in a group are marked primary, choose one under **Automatic suggestions** and save the profile.
 The preview numbers repeated choices to match the editor.
 The screenshot uses the repository’s synthetic QA profile.
 
@@ -100,6 +105,7 @@ Deleting the profile also clears its settings and saved matches.
 
 The extension requests broad host access so its content scripts can run in web pages and embedded forms.
 A preview starts when you use the popup, keyboard shortcut or context menu.
+**Review this step** scans again without taking a screenshot of the open preview.
 
 - FormPilot leaves submission, purchases, bookings, uploads, registration and CAPTCHAs to you.
 - It skips protected fields such as passwords, payment and banking details, one-time codes, consent controls and hidden traps.
