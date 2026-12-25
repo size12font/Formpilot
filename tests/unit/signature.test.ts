@@ -25,7 +25,10 @@ describe("signature", () => {
   });
 
   it("uses stable field keys", () => {
-    expect(fieldKey(field)).toBe("0~document~input~text~email~email~email~Email~0");
+    expect(fieldKey(field)).toBe(fieldKey({ ...field, id: "other", currentValue: "changed" }));
+    expect(fieldKey({ ...field, name: "a~b", domId: "c" })).not.toBe(
+      fieldKey({ ...field, name: "a", domId: "b~c" })
+    );
   });
 
   it("is stable independent of field order", async () => {

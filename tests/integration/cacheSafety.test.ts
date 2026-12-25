@@ -4,6 +4,9 @@ import {
   saveMappings,
   saveVerifiedMappings
 } from "@/background/signatureCache";
+import { createFillPlan } from "@/background/mappingEngine";
+import { QA_PROFILE } from "@/shared/qaProfile";
+import { formSignature } from "@/shared/signature";
 import { CACHE_KEY } from "@/shared/storage";
 import type { FieldDescriptor, FillPlanEntry } from "@/shared/types";
 
@@ -71,5 +74,35 @@ describe("cache v2", () => {
       "contact.emails[0].value",
       "custom.department"
     ]);
+  });
+
+  it("reuses a correction on reload without retaining labels or suppressing other fields", async () => {
+    const url = "https://example.test/contact";
+    const fieldsFor = (documentId: string) => ["Reference for Example Labs", "Email"].map((label, index) => ({
+      ...field, id: documentId + index, name: "field" + index, type: "text",
+      formKey: documentId + ":contact", label,
+      ref: {
+        frameId: 0, documentId, formKey: "contact", localId: String(index), occurrence: 0,
+        locator: { formKey: "contact", tag: "input", occurrence: 0 }
+      }
+    }));
+    const fields = fieldsFor("first-load");
+    const signature = await formSignature(url, fields);
+    await saveMappings(signature, fields, [
+      { fieldId: fields[0]!.id, profileKey: "work.company", transform: "none" }
+    ]);
+    expect(JSON.stringify(data.get(CACHE_KEY))).not.toContain("Example Labs");
+    const next = fieldsFor("second-load");
+    const plan = await createFillPlan({ fields: next, url, profile: QA_PROFILE, pageLang: "en", pageTitle: "" });
+    expect(plan.entries.map((row) => row.value)).toEqual(["Example Labs", entry.value]);
+    expect(await formSignature("https://other.test/contact", next)).not.toBe(signature);
+    expect(await formSignature("about:srcdoc", fields)).not.toBe(await formSignature("about:srcdoc", next));
+  });
+
+  it("ignores unavailable or malformed mapping storage", async () => {
+    data.set(CACHE_KEY, [null, { version: 2, mappings: [null] }]);
+    await expect(getCachedMappings("signature", [field])).resolves.toBeNull();
+    vi.mocked(chrome.storage.local.get).mockRejectedValueOnce(new Error("unavailable"));
+    await expect(getCachedMappings("signature", [field])).resolves.toBeNull();
   });
 });

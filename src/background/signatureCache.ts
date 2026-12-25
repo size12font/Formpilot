@@ -1,5 +1,6 @@
 import { CACHE_KEY, CACHE_KEY_V1, getLocal, setLocal } from "../shared/storage";
-import { fieldKey } from "../shared/signature";
+import { fieldKey, sha256Hex } from "../shared/signature";
+import { TRANSFORMS } from "../shared/types";
 import type {
   CachedMapping,
   FieldDescriptor,
@@ -13,7 +14,15 @@ const MAX_CACHE_ENTRIES = 500;
 
 async function readCache(): Promise<CachedMapping[]> {
   const cache = (await getLocal<CachedMapping[]>(CACHE_KEY)) ?? [];
-  return cache.filter((entry) => entry.version === 2);
+  // Older v2 records included raw page labels and document-specific keys.
+  if (!Array.isArray(cache)) return [];
+  return cache.filter((entry) =>
+    entry?.version === 2 && Array.isArray(entry.mappings) &&
+    entry.mappings.every((mapping: CachedMapping["mappings"][number]) =>
+      mapping && /^[a-f0-9]{64}$/.test(mapping.fieldKey) &&
+      typeof mapping.profileKey === "string" && TRANSFORMS.includes(mapping.transform)
+    )
+  );
 }
 
 async function writeCache(cache: CachedMapping[]): Promise<void> {
@@ -25,67 +34,31 @@ async function writeCache(cache: CachedMapping[]): Promise<void> {
 
 export async function discardLegacyCache(): Promise<void> {
   await chrome.storage.local.remove(CACHE_KEY_V1);
+  await writeCache(await readCache());
 }
 
 export async function getCachedMappings(
   signature: string,
   fields: FieldDescriptor[]
 ): Promise<MappingCandidate[] | null> {
-  const cache = await readCache();
+  const cache = await readCache().catch(() => []);
   const entry = cache.find((item) => item.signature === signature);
   if (!entry) return null;
 
-  const mappings = fields.map((field) => {
-    const mapping = entry.mappings.find(
-      (item) =>
-        item.fieldKey === fieldKey(field) &&
-        (item.occurrence ?? 0) === (field.occurrence ?? field.ref?.occurrence ?? 0)
-    );
-    return mapping
-      ? {
-          fieldId: field.id,
-          profileKey: mapping.profileKey,
-          transform: mapping.transform,
-          confidence: 1
-        }
-      : {
-          fieldId: field.id,
-          profileKey: "SKIP",
-          transform: "none" as const,
-          confidence: 0
-        };
+  const keys = await Promise.all(fields.map((field) => sha256Hex(fieldKey(field))));
+  const byKey = new Map(entry.mappings.map((item) => [item.fieldKey, item]));
+  const mappings = fields.flatMap((field, index) => {
+    const mapping = byKey.get(keys[index]!);
+    // Leave uncached fields to the local mapper, even on a partial hit.
+    return mapping ? [{
+      fieldId: field.id,
+      profileKey: mapping.profileKey,
+      transform: mapping.transform,
+      confidence: 1
+    }] : [];
   });
-
-  const mapped = mappings.filter((mapping) => mapping.profileKey !== "SKIP").length;
-  if (entry.mappings.length > 0 && mapped / entry.mappings.length < 0.7) return null;
-
-  entry.hitCount += 1;
-  entry.lastUsed = Date.now();
-  await writeCache(cache);
+  if (!mappings.length || mappings.length / entry.mappings.length < 0.7) return null;
   return mappings;
-}
-
-function mappingsFromCorrections(
-  fields: FieldDescriptor[],
-  corrections: MappingCorrection[],
-  source: "verified-auto" | "manual",
-  verifiedAt?: number
-): CachedMapping["mappings"] {
-  return corrections
-    .filter((correction) => correction.profileKey !== "SKIP")
-    .map((correction) => {
-      const field = fields.find((candidate) => candidate.id === correction.fieldId);
-      if (!field) return null;
-      return {
-        fieldKey: fieldKey(field),
-        occurrence: field.occurrence ?? field.ref?.occurrence ?? 0,
-        profileKey: correction.profileKey,
-        transform: correction.transform,
-        source,
-        ...(verifiedAt ? { verifiedAt } : {})
-      };
-    })
-    .filter((mapping): mapping is NonNullable<typeof mapping> => mapping !== null);
 }
 
 export async function saveMappings(
@@ -95,10 +68,24 @@ export async function saveMappings(
   source: "verified-auto" | "manual" = "manual",
   verifiedAt?: number
 ): Promise<void> {
+  const mappings: CachedMapping["mappings"] = [];
+  for (const correction of corrections) {
+    const field = fields.find((candidate) => candidate.id === correction.fieldId);
+    if (!field || correction.profileKey === "SKIP") continue;
+    mappings.push({
+      fieldKey: await sha256Hex(fieldKey(field)),
+      occurrence: field.occurrence ?? field.ref?.occurrence ?? 0,
+      profileKey: correction.profileKey,
+      transform: correction.transform,
+      source,
+      ...(verifiedAt ? { verifiedAt } : {})
+    });
+  }
+  if (!mappings.length) return;
+
   const now = Date.now();
   const cache = await readCache();
   const current = cache.find((entry) => entry.signature === signature);
-  const mappings = mappingsFromCorrections(fields, corrections, source, verifiedAt);
 
   if (current) {
     const nextByKey = new Map(

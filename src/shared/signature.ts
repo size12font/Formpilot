@@ -6,9 +6,11 @@ export function normalizePathname(pathname: string): string {
 }
 
 export function fieldKey(field: FieldDescriptor): string {
-  return [
-    field.ref?.documentId ?? String(field.frameId),
-    field.formKey ?? field.ref?.formKey ?? "document",
+  // Routing ids change on every navigation. Use the local form identity, but
+  // never reuse corrections from one opaque-origin document in another.
+  return JSON.stringify([
+    field.frameId === 0 ? "top" : "embedded",
+    field.ref?.formKey ?? field.formKey ?? "document",
     field.tag,
     field.type ?? "",
     field.name ?? "",
@@ -16,7 +18,7 @@ export function fieldKey(field: FieldDescriptor): string {
     field.autocomplete ?? "",
     field.label ?? "",
     String(field.occurrence ?? field.ref?.occurrence ?? 0)
-  ].join("~");
+  ]);
 }
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -31,11 +33,10 @@ export async function sha256Hex(input: string): Promise<string> {
 
 export async function formSignature(url: string, fields: FieldDescriptor[]): Promise<string> {
   const parsed = new URL(url);
-  const sorted = [...fields].sort((a, b) => fieldKey(a).localeCompare(fieldKey(b)));
-  const payload = [
+  const payload = JSON.stringify([
     parsed.origin,
-    normalizePathname(parsed.pathname),
-    sorted.map(fieldKey).join("\u00b6")
-  ].join("|");
+    parsed.origin === "null" ? fields[0]?.ref?.documentId : normalizePathname(parsed.pathname),
+    fields.map(fieldKey).sort()
+  ]);
   return sha256Hex(payload);
 }
