@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, fill, focusButton } from "./fixtures";
 
 async function fillViaPopup(
   page: import("@playwright/test").Page,
@@ -132,11 +132,19 @@ test("fills top and cross-origin child frames without collisions", async ({
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/frames/top.html"
   );
-  await fillViaPopup(page, extensionId, tabId);
-
-  await expect(page.locator("#top-email")).toHaveValue("avery.example@example.com");
+  const popup = await page.context().newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Preview this form" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
   const child = page.frames().find((frame) => frame.url().includes("localhost:8766"));
   expect(child).toBeDefined();
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("#top-email")).toHaveValue("avery.example@example.com");
+  await expect(child!.locator("#child-email")).toHaveValue("");
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("h"); // The embedded form starts with its http origin.
+  await fill(page, 1, "Filled and verified 1 field.");
   await expect(child!.locator("#child-email")).toHaveValue("avery.example@example.com");
 });
 

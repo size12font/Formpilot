@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { highlightField } from "../highlight";
 import type { FillPlan, FillPlanEntry, MappingCorrection, VerifyResult } from "../../shared/types";
 
@@ -46,6 +46,12 @@ function Overlay(props: OverlayProps) {
     ...entry, enabled: entry.status === "ready", edited: false
   })));
   const [busy, setBusy] = useState(false);
+  const restore = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (busy || !restore.current) return;
+    if (document.activeElement === document.body) restore.current.focus({ preventScroll: true });
+    restore.current = null;
+  }, [busy]);
   const summary = useRef<HTMLParagraphElement>(null);
   const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
   const forms = props.plan.forms ?? [];
@@ -65,16 +71,19 @@ function Overlay(props: OverlayProps) {
     ));
   };
 
-  const correctProfileKey = async (row: RowState, profileKey: string) => {
+  const correctProfileKey = async (row: RowState, select: HTMLSelectElement) => {
+    const profileKey = select.value;
+    restore.current = select;
     setBusy(true);
     try {
       const entry = await props.onCorrect({ fieldId: row.fieldId, profileKey, transform: "none" });
-      if (!entry) throw new Error("Preview unavailable");
+      if (!entry || entry.status === "blocked") throw new Error("Preview unavailable");
       updateRow(row.fieldId, {
         selectedOptionValue: undefined, warning: undefined,
         ...entry, enabled: entry.status === "ready", edited: true
       });
     } catch {
+      select.value = row.profileKey;
       setNotice({ message: "Could not update this field. Open a new preview.", error: true });
     } finally {
       setBusy(false);
@@ -93,7 +102,7 @@ function Overlay(props: OverlayProps) {
       setRows((current) => current.map((row) => {
         if (!selected.includes(row)) return row;
         const result = statuses.get(row.fieldId) ?? "failed";
-        return { ...row, result, enabled: false, edited: result !== "ok" && row.edited };
+        return { ...row, result, enabled: false };
       }));
       setNotice(left
         ? { message: `Verified ${count} of ${selected.length}. Check the flagged fields on the page.`, error: true }
@@ -108,6 +117,7 @@ function Overlay(props: OverlayProps) {
   };
 
   const save = async () => {
+    restore.current = summary.current;
     setBusy(true);
     try {
       await props.onSave(corrections.map(({ fieldId, profileKey, transform }) => ({
@@ -125,7 +135,9 @@ function Overlay(props: OverlayProps) {
   };
 
   const guidance = selected.length
-    ? "Only checked fields will be filled. You decide when to submit."
+    ? corrections.length
+      ? "This choice applies once. Save matches to reuse it on this form."
+      : "Only checked fields will be filled. You decide when to submit."
     : visibleRows.some((row) => row.status === "ready" && !row.result)
       ? "Select a field with a value to fill it."
       : "No fields selected. Review the matches or open a new preview on the next step.";
@@ -209,7 +221,7 @@ function Overlay(props: OverlayProps) {
                   aria-label={`Profile field for ${label}`}
                   value={row.profileKey}
                   disabled={disabled}
-                  onChange={(event) => void correctProfileKey(row, event.currentTarget.value)}
+                  onChange={(event) => void correctProfileKey(row, event.currentTarget)}
                 >
                   <option value="SKIP">Skip this field</option>
                   {props.profileFields.map(({ key, label }) => (

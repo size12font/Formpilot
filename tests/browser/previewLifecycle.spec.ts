@@ -158,3 +158,36 @@ test("respects explicit radio form ownership and preserves an unrelated checked 
   await expect(page.locator("#associated")).toBeChecked();
   await expect(page.locator("#separate")).toBeChecked();
 });
+
+test("uses a different profile field once unless Save matches is chosen", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.addInitScript(() => window.addEventListener("DOMContentLoaded", () => {
+    document.body.innerHTML = '<label>First name<input id="name"></label>';
+  }));
+  await page.reload();
+  const popup = await preview(page, extensionId, tabId);
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("f"); // Type ahead to Family name
+  await expect.poll(async () => {
+    const cdp = await page.context().newCDPSession(page);
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    await cdp.detach();
+    return nodes.find((node) => node.name?.value === "Profile field for First name" &&
+      node.properties?.some((prop) => prop.name === "focused" && prop.value.value))?.value?.value;
+  }).toBe("Family name");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("#name")).toHaveValue("Example");
+  const cache = () => popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? []);
+  expect(await cache()).toEqual([]);
+  await focusButton(page, "Save matches");
+  await page.keyboard.press("Enter");
+  await expect.poll(cache).toMatchObject([{ mappings: [{ profileKey: "identity.familyName", source: "manual" }] }]);
+  await page.reload();
+  await popup.getByRole("button", { name: "Refresh preview" }).click();
+  await expect(page.locator(overlay)).toHaveCount(1);
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("#name")).toHaveValue("Example");
+});

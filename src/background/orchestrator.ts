@@ -147,7 +147,7 @@ async function handleFillRequest(
         plan,
         profileFields: flattenProfile(profile).map(({ key, label }) => ({ key, label }))
       });
-      if (!response?.ok) throw new Error("Preview unavailable");
+      if (!response?.ok || pending.get(tabId) !== id) throw new Error("Preview unavailable");
     } catch {
       await removeActiveRequest(id);
       await dismissFrames(request);
@@ -209,28 +209,27 @@ function canonicalEntries(
   profile: NonNullable<Awaited<ReturnType<typeof getProfile>>>
 ): FillPlanEntry[] {
   const seen = new Set<string>();
+  const originals = new Map(request.plan.entries.map((entry) => [entry.fieldId, entry]));
+  const fields = new Map(request.fields.map((field) => [field.id, field]));
   return selections.flatMap((selection) => {
     if (!selection.enabled || !selection.value.trim() || seen.has(selection.fieldId)) return [];
     seen.add(selection.fieldId);
-    const stored = request.plan.entries.find((entry) => entry.fieldId === selection.fieldId);
-    const field = request.fields.find((candidate) => candidate.id === selection.fieldId);
+    const stored = originals.get(selection.fieldId);
+    const field = fields.get(selection.fieldId);
     if (!stored || !field || stored.status === "blocked" || stored.status.startsWith("skipped-")) {
       return [];
     }
     const recomputed =
       stored.profileKey === selection.profileKey && stored.transform === selection.transform
         ? stored
-        : {
-            ...recomputePlanEntry(field, profile, fieldLanguage(request, field), {
-              profileKey: selection.profileKey,
-              transform: selection.transform
-            }),
-            signature: stored.signature
-          };
+        : recomputePlanEntry(field, profile, fieldLanguage(request, field), selection);
     if (recomputed.status !== "ready" ||
         (field.maxLength !== undefined && selection.value.length > field.maxLength) ||
         (recomputed.selectedOptionValue && recomputed.value !== selection.value)) return [];
-    return [{ ...recomputed, value: selection.value }];
+    // Only unchanged suggestions may be learned automatically. A different
+    // profile field or text override belongs to this fill until explicitly saved.
+    if (recomputed === stored && selection.value === stored.value) return [stored];
+    return [{ ...recomputed, value: selection.value, signature: undefined }];
   });
 }
 
@@ -241,66 +240,47 @@ async function executeRequest(
   const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
   if (!profile || !await getActiveRequest(request.requestId)) return [];
   const entries = canonicalEntries(request, selections, profile);
-  const byDocument = new Map<string, FillPlanEntry[]>();
-  entries.forEach((entry) => {
-    const documentId = entry.ref?.documentId;
-    if (!documentId) return;
-    const current = byDocument.get(documentId) ?? [];
-    current.push(entry);
-    byDocument.set(documentId, current);
-  });
+  const first = entries[0];
+  const documentId = first?.ref?.documentId;
+  if (!documentId || !first.formKey || entries.some((entry) =>
+    entry.formKey !== first.formKey || entry.ref?.documentId !== documentId
+  )) return [];
 
-  const batches = await Promise.allSettled(
-    [...byDocument.entries()].map(async ([documentId, frameEntries]) =>
-      sendToDocument<VerifyResult[]>(request.tabId, documentId, {
-        kind: "EXECUTE_FRAME",
-        requestId: request.requestId,
-        simulateTyping: settings.simulateTyping,
-        documentId,
-        entries: frameEntries
-      })
-    )
-  );
-  const results = [...byDocument.values()].flatMap((frameEntries, index) => {
-    const batch = batches[index]!;
-    const verified = batch.status === "fulfilled" && Array.isArray(batch.value) ? batch.value : [];
-    return frameEntries.map((entry): VerifyResult =>
-      verified.find((result) => result?.fieldId === entry.fieldId) ?? {
-        fieldId: entry.fieldId, status: "failed", expected: "", actual: "",
-        message: "Could not verify this frame. Preview the page again."
-      }
-    );
-  });
-
-  const signatures = new Set(entries.map((entry) => entry.signature).filter(Boolean));
-  for (const signature of signatures) {
-    const scopedEntries = entries.filter((entry) => entry.signature === signature);
-    const scopedIds = new Set(scopedEntries.map((entry) => entry.fieldId));
-    if (!await getActiveRequest(request.requestId)) break;
-    await saveVerifiedMappings(
-      signature!,
-      request.fields.filter((field) => scopedIds.has(field.id)),
-      scopedEntries,
-      results.filter((result) => scopedIds.has(result.fieldId))
-    ).catch(() => undefined); // A cache error cannot undo a verified write.
+  const response = await sendToDocument<VerifyResult[]>(request.tabId, documentId, {
+    kind: "EXECUTE_FRAME",
+    requestId: request.requestId,
+    simulateTyping: settings.simulateTyping,
+    documentId,
+    entries
+  }).catch(() => []);
+  const verified = new Map(Array.isArray(response)
+    ? response.map((result) => [result?.fieldId, result?.status])
+    : []);
+  // Only return outcomes, never values read from other frames.
+  const results = entries.map(({ fieldId }): VerifyResult => ({
+    fieldId, status: verified.get(fieldId) ?? "failed", expected: "", actual: ""
+  }));
+  const unchanged = entries.filter((entry) => entry.signature);
+  const signature = unchanged[0]?.signature;
+  if (signature) {
+    await saveVerifiedMappings(signature, request.fields, unchanged, results, request.requestId)
+      .catch(() => undefined); // A cache error cannot undo a verified write.
   }
-  // The preview only needs the outcome, never values read from other frames.
-  return results.map(({ fieldId, status }) => ({ fieldId, status, expected: "", actual: "" }));
+  return results;
 }
 
 async function saveCorrections(request: ActiveFillRequest, corrections: MappingCorrection[]): Promise<void> {
   const profile = await getProfile();
-  if (!profile) throw new Error("Profile unavailable");
+  const first = request.plan.entries.find((entry) => entry.fieldId === corrections[0]?.fieldId);
+  if (!profile || !first?.signature || !first.formKey) throw new Error("Preview unavailable");
   for (const correction of corrections) {
     const field = request.fields.find((candidate) => candidate.id === correction.fieldId);
-    const stored = request.plan.entries.find((entry) => entry.fieldId === correction.fieldId);
-    if (!field || !stored?.signature ||
+    if (!field || field.formKey !== first.formKey ||
         recomputePlanEntry(field, profile, fieldLanguage(request, field), correction).status !== "ready") {
       throw new Error("Cannot save this mapping");
     }
-    if (!await getActiveRequest(request.requestId)) throw new Error("Preview expired");
-    await saveMappings(stored.signature, [field], [correction], "manual");
   }
+  await saveMappings(first.signature, request.fields, corrections, "manual", undefined, request.requestId);
 }
 
 async function recomputeRequestEntry(
@@ -345,7 +325,7 @@ async function handlePreviewMessage(
   sender: chrome.runtime.MessageSender
 ): Promise<unknown> {
   const request = await getActiveRequest(message.requestId);
-  const popup = sender.url?.split("?")[0] === chrome.runtime.getURL("popup.html");
+  const popup = __FORMPILOT_QA_PROFILE__ && sender.url?.split("?")[0] === chrome.runtime.getURL("popup.html");
   if (!request || (!popup && (sender.tab?.id !== request.tabId || sender.documentId !== request.topDocumentId))) {
     return null;
   }
