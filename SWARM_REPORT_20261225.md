@@ -1,6 +1,6 @@
 # FormPilot reliability pass, 25 December 2026
 
-All work stayed on `swarm/polish-20261225`.
+The swarm worked on `swarm/polish-20261225`.
 The [15 product experiments](CREATIVE_IDEAS_20261225.md) cover installation, first use, review and repeat use.
 
 ## Wave 1
@@ -108,4 +108,30 @@ Only the QA scripts contained the synthetic profile and page readiness marker.
 Browser checks ran in muted Chromium with local fixtures and synthetic profiles.
 Model calls used mocks.
 We did not test live public forms, publish or deploy.
+Nothing was parked.
+
+## Wrap-up Pass
+
+Wave 4 stopped during fixture verification.
+Commit `f69671e` preserved the experiment notes, the **Minimise** control and its 320-pixel wizard test.
+Keyboard and pointer checks on `main` confirmed that minimising the preview exposes **Next** at 320 pixels.
+**Review this step** shows new questions and leaves them blank until the user chooses **Fill**.
+
+- Skipped questions stay unchecked when inputs move or a question returns after an intervening step.
+  The preview identifies explicitly saved matches and can close while minimised.
+- Birthday suggestions respect the requested date part and leave conflicting formats for review.
+  Combobox verification flags disagreements between the displayed answer, control and retained menu.
+- The demo keeps **Try another form** available while the visitor finishes typing.
+  Clearing a skipped field during the animation no longer adds it to the confirmed fill.
+
+| Command | Result |
+| --- | --- |
+| `pnpm verify` | WXT preparation, TypeScript, 353 tests in 33 files and the production Chrome MV3 build passed. |
+| `pnpm test:browser:fixtures` | All 33 passed and all 17 production files retained their original hashes. |
+| `pnpm test:browser:production` | All 5 passed with fresh profiles, including legacy repair and primary email selection. |
+| `pnpm test:browser:site` | The site build and all 7 tests passed. |
+| `git diff --check f69671e..HEAD` | Passed. |
+
+Chromium ran muted with local fixtures and synthetic data.
+No live public forms, pushes, uploads or deployments were involved.
 Nothing was parked.
