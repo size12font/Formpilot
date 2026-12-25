@@ -119,6 +119,18 @@ describe("the identity of a previewed field", () => {
     expect(document.querySelector("input")!.value).toBe("");
   });
 
+  it("uses an optgroup consent warning without exporting its text", () => {
+    document.body.innerHTML = `
+      <select aria-label="Preference"><option value="">Choose</option>
+        <optgroup label="Marketing consent for synthetic-service">
+          <option value="1">Yes</option><option value="2">No</option>
+        </optgroup>
+      </select>`;
+    const field = extractFields()[0]!;
+    expect(safetyDecision(field)).toEqual({ action: "block", reason: "marketing" });
+    expect(JSON.stringify(field)).not.toContain("synthetic-service");
+  });
+
   it("checks instructions in the field's own shadow root without exporting them", () => {
     document.body.innerHTML = '<span id="hint">Required</span><my-form></my-form>';
     const root = document.querySelector("my-form")!.attachShadow({ mode: "open" });

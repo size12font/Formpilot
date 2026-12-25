@@ -1,5 +1,6 @@
 import { elementText, nearestSectionHeading, nearestText, prepareTextIndex, protectedInstructions, resolveLabel } from "./labels";
 import { activeModal, collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
+import { protectedTextReason } from "../shared/safety";
 import type {
   ControlKind,
   FieldDescriptor,
@@ -39,7 +40,6 @@ function isPlaceholderText(value: string): boolean {
 const DEFAULT_FRAME: FrameRef = {
   frameId: 0,
   documentId: "local-document",
-  url: "about:blank",
   origin: "null",
   isTop: true
 };
@@ -165,7 +165,9 @@ export function radioGroupElements(element: HTMLInputElement): HTMLInputElement[
 
 export function nativeOptions(element: HTMLSelectElement) {
   return Array.from(element.options).filter((option) =>
-    option.value.trim() && !option.disabled && !option.closest("optgroup[disabled],[hidden]") && !isPlaceholderOption(option)
+    option.value.trim() && !option.disabled &&
+    !option.closest("optgroup[disabled],[hidden],[inert],[aria-disabled='true' i],[aria-hidden='true' i]") &&
+    !isPlaceholderOption(option)
   ).map((option) => ({ value: option.value, text: option.label.trim(), element: option }));
 }
 
@@ -255,14 +257,30 @@ export function ariaOptions(element: HTMLElement) {
     }));
 }
 
-function optionsFor(element: Element): FieldDescriptor["options"] {
-  let options;
-  if (element instanceof HTMLSelectElement) options = nativeOptions(element);
-  else if (element instanceof HTMLInputElement && element.type === "radio") options = radioOptions(element);
-  else if (element instanceof HTMLElement && element.matches("[role='radiogroup'],[role='listbox']")) {
-    options = ariaOptions(element);
+function optionsFor(element: Element) {
+  if (element instanceof HTMLSelectElement) return nativeOptions(element);
+  if (element instanceof HTMLInputElement && element.type === "radio") return radioOptions(element);
+  if (element instanceof HTMLElement && element.matches("[role='radiogroup'],[role='listbox']")) {
+    return ariaOptions(element);
   }
-  return options?.map(({ value, text }) => ({ value, text }));
+}
+
+// "Yes" alone may look safe. A sibling or group label can reveal a consent
+// question, including when the site repopulates the menu after the preview.
+export function protectedOptionReason(options: Array<{ value: string; text: string; element: HTMLElement }>) {
+  // A portalled menu can have its own accessible name and instructions.
+  const menu = options[0]?.element.closest("[role='listbox']");
+  if (menu) {
+    const reason = protectedInstructions(menu) ||
+      protectedTextReason(resolveLabel(menu, domRootFor(menu), "").label ?? "");
+    if (reason) return reason;
+  }
+  for (const { value, text, element } of options) {
+    const reason = protectedInstructions(element) || protectedTextReason([
+      text, value, element.getAttribute("aria-label"), element.closest("optgroup")?.label
+    ].join(" | "));
+    if (reason) return reason;
+  }
 }
 
 function formOwner(element: Element): Element | null {
@@ -403,7 +421,7 @@ function descriptorFor(
   };
   const options = optionsFor(element);
   const nearbyText = nearestText(element, textIndex);
-  const protection = protectedInstructions(element);
+  const protection = protectedInstructions(element) || (options && protectedOptionReason(options));
   const descriptor: FieldDescriptor = {
     id,
     frameId: frame.frameId,
@@ -443,7 +461,7 @@ function descriptorFor(
     ...(element.getAttribute("aria-required") === "true" ? { ariaRequired: true } : {}),
     ...(input?.required || select?.required || textarea?.required ? { required: true } : {}),
     ...(input?.pattern ? { pattern: input.pattern } : {}),
-    ...(options ? { options } : {}),
+    ...(options ? { options: options.map(({ value, text }) => ({ value, text })) } : {}),
     ...(hasValue(element) ? { currentValue: "prefilled" } : {})
   };
   elementByFieldId.set(id, element);

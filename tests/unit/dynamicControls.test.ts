@@ -175,6 +175,50 @@ describe("changes between preview and fill", () => {
 });
 
 describe("option safety", () => {
+  it("checks the entire question again when another option changes after review", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Preference"><option value="">Choose</option>
+        <option value="1">Yes</option><option value="2">No</option>
+      </select>`;
+    const entry = { ...ready(extractFields()[0]!, "Yes"), profileKey: "custom.preference", selectedOptionValue: "1" };
+    const select = document.querySelector("select")!;
+    select.options[2]!.label = "No, I decline marketing emails";
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(select.value).toBe("");
+  });
+
+  it.each(["sibling", "menu"])("keeps consent manual when a delayed %s reveals the question", async (source) => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <input role="combobox" aria-controls="choices" aria-label="Preference">
+      <div role="listbox" id="choices"></div>`;
+    const entry = { ...ready(extractFields()[0]!, "Yes"), profileKey: "custom.preference" };
+    const menu = document.getElementById("choices")!;
+    const click = vi.fn();
+    menu.addEventListener("click", click);
+    document.querySelector("input")!.onclick = () => {
+      menu.innerHTML = '<span role="option">Yes</span><span role="option">No</span>';
+      const question = source === "menu" ? menu : menu.lastElementChild!;
+      question.setAttribute("aria-label", "Marketing consent");
+    };
+    const attempt = fillEntry(entry, direct);
+    await vi.runAllTimersAsync();
+    expect((await attempt).status).toBe("blocked");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it.each(["option", "optgroup"])("respects aria-disabled on a native %s", async (tag) => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="">Choose</option>
+        <optgroup label="Countries"><option value="CA">Canada</option></optgroup>
+      </select>`;
+    const entry = { ...ready(extractFields()[0]!, "Canada"), selectedOptionValue: "CA" };
+    const group = document.querySelector("optgroup")!;
+    (tag === "option" ? group.firstElementChild! : group).setAttribute("aria-disabled", "true");
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("select")!.value).toBe("");
+  });
+
   it("preserves a real answer even when the native option has an empty value", async () => {
     document.body.innerHTML = `
       <select aria-label="Country"><option value="CA">Canada</option>

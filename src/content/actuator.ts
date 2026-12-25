@@ -2,14 +2,14 @@ import {
   ariaOptions,
   descriptorForFieldId,
   nativeOptions,
+  protectedOptionReason,
   radioOptions,
   resolveFieldElement
 } from "./extractor";
 import { domRootFor } from "./domRoots";
-import { protectedInstructions } from "./labels";
 import { consistentCountry } from "../shared/countries";
 import { bestFuzzyOption, normalizeText } from "../shared/fuzzy";
-import { protectedTextReason, safetyDecision } from "../shared/safety";
+import { safetyDecision } from "../shared/safety";
 import type { FillPlanEntry } from "../shared/types";
 
 export interface FillOptions {
@@ -127,8 +127,7 @@ function choose<T extends HTMLElement>(
     if (/\.(country|passportIssuingCountry|nationality)$/.test(entry.profileKey) &&
         !consistentCountry(entry.value, match, document.documentElement.lang || "en")) return;
   }
-  const signals = [match.text, match.value, match.element.getAttribute("aria-label")];
-  if (protectedTextReason(signals.join(" | ")) || protectedInstructions(match.element)) return;
+  if (protectedOptionReason(options)) return;
   return match.element;
 }
 
