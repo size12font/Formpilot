@@ -59,11 +59,13 @@ export function ProfileEditor() {
     setConfirmation("");
   };
 
-  const replaceDraft = (next: Profile, source: "profile" | "import" = "profile") => {
+  const replaceDraft = (next: Profile, source: "profile" | "import" = "profile", invalidCustom?: unknown[]) => {
     setProfile(next);
     setImported(source === "import");
-    setExpanded(expandedSections(next));
-    setCustomJson(JSON.stringify(next.custom, null, 2));
+    const sections = expandedSections(next);
+    if (invalidCustom) sections.custom = true;
+    setExpanded(sections);
+    setCustomJson(JSON.stringify(invalidCustom ?? next.custom, null, 2));
     setError("");
     clearPasswords();
   };
@@ -80,7 +82,7 @@ export function ProfileEditor() {
       if (request !== generation.current) return;
       setSettings(state.settings);
       setOriginal(state);
-      if (state.profile) replaceDraft(state.profile);
+      if (state.profile) replaceDraft(state.profile, "profile", state.invalidCustom);
       setStatus(state.interrupted
         ? "Encryption did not finish. Review your local profile and save it again."
         : sessionEnded && state.profile && !state.settings.encryptionEnabled
@@ -181,7 +183,7 @@ export function ProfileEditor() {
     try {
       const unlocked = await unlockProfile(passphrase);
       if (request !== generation.current) return;
-      replaceDraft(unlocked.profile);
+      replaceDraft(unlocked.profile, "profile", unlocked.invalidCustom);
       setSettings(unlocked.settings);
       setOriginal({ ...unlocked, locked: false, interrupted: false });
       setMode("edit");
@@ -291,6 +293,12 @@ export function ProfileEditor() {
     );
   }
 
+  const repairing = original?.invalidCustom && !imported;
+  const editorStatus = imported && hasProfile
+    ? "Review this import. Saving replaces your profile and clears saved matches."
+    : status || (hasProfile
+      ? "Choose Save to keep your edits on this device."
+      : "Start with a name or email. All fields are optional.");
   return (
     <main class="page">
       <form autoComplete="off" spellcheck={false} onSubmit={(event) => { event.preventDefault(); void persist(); }}
@@ -303,11 +311,9 @@ export function ProfileEditor() {
         <header class="topbar">
           <div>
             <h1>FormPilot Profile</h1>
-            <p role="status">{imported && hasProfile
-              ? "Review this import. Saving replaces your profile and clears saved matches."
-              : status || (hasProfile
-                ? "Choose Save to keep your edits on this device."
-                : "Start with a name or email. All fields are optional.")}</p>
+            <p role="status">{repairing && !original.interrupted
+              ? "Review the JSON under Custom fields. Fix it and save to resume filling forms."
+              : editorStatus}</p>
             {error && <p role="alert">{error}</p>}
           </div>
           <div class="actions">
@@ -321,6 +327,7 @@ export function ProfileEditor() {
 
           <details open={expanded.custom}>
             <summary>Custom fields</summary>
+            {repairing && <p>Check each entry for a unique key, a label and a value.</p>}
             <label>
               Custom fields (JSON)
               <textarea ref={customInput} value={customJson} aria-describedby="custom-example"

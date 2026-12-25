@@ -8,6 +8,7 @@ const steps = {
   empty: ["Start with a name or email. You can add more details later.", "Create profile"],
   locked: ["Your profile is locked. Unlock it for this Chrome session.", "Unlock profile"],
   interrupted: ["Encryption was interrupted. Review your profile and save it again.", "Review profile"],
+  repair: ["Your saved custom fields need attention. Review them before filling forms.", "Review profile"],
   error: ["Could not read your profile. Check your settings and try again.", "Open settings"],
   ready: ["Review the suggested values on the page before filling.", "Preview this form"]
 };
@@ -21,11 +22,14 @@ export function Popup() {
 
   useEffect(() => {
     let current = true;
-    void loadProfile().then(({ profile, locked, interrupted }) => {
+    void loadProfile().then(({ profile, locked, interrupted, invalidCustom }) => {
       if (!current) return;
-      const count = profile ? flattenProfile(profile).length : 0;
+      const count = profile && !invalidCustom ? flattenProfile(profile).length : 0;
       setProfileFields(count);
-      setStep(locked ? "locked" : interrupted ? "interrupted" : count ? "ready" : "empty");
+      if (locked) setStep("locked");
+      else if (interrupted) setStep("interrupted");
+      else if (invalidCustom) setStep("repair");
+      else setStep(count ? "ready" : "empty");
     }).catch(() => setStep("error"));
     void chrome.commands?.getAll().then((commands) => {
       const command = commands.find((item) => item.name === "fill-current-form");

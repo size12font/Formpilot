@@ -2,6 +2,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileEditor } from "@/options/ProfileEditor";
+import { encryptJson } from "@/shared/crypto";
 import { cloneEmptyProfile, flattenProfile, parseProfile } from "@/shared/profile";
 import { QA_PROFILE } from "@/shared/qaProfile";
 import {
@@ -237,6 +238,57 @@ async function submit() {
 }
 
 describe("profile editor", () => {
+  it("keeps a legacy custom array available for repair without silently dropping malformed entries", async () => {
+    const legacy = { ...QA_PROFILE, custom: [...QA_PROFILE.custom, null] };
+    local.data[PROFILE_KEY] = legacy;
+    expect(() => parseProfile(legacy)).toThrow("Invalid FormPilot profile");
+    expect(await getProfile()).toBeUndefined();
+    await openEditor();
+    const custom = field("Custom fields (JSON)");
+    expect(custom.closest("details")?.open).toBe(true);
+    expect(JSON.parse(custom.value)).toEqual(legacy.custom);
+    expect(field("Given name").value).toBe("Avery");
+    await submit();
+    expect(document.activeElement).toBe(custom);
+    expect(local.set).not.toHaveBeenCalled();
+    expect((await saveProfile(QA_PROFILE)).status).toBe("changed");
+    expect(local.data[PROFILE_KEY]).toEqual(legacy);
+    enter("Custom fields (JSON)", JSON.stringify(QA_PROFILE.custom));
+    await submit();
+    expect(await getProfile()).toEqual(QA_PROFILE);
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("Saved.");
+  });
+
+  it("allows an unlocked legacy profile to be repaired without turning off encryption", async () => {
+    const legacy = { ...QA_PROFILE, custom: [{ key: "team", value: "Example" }] };
+    local.data[SETTINGS_KEY] = encrypted;
+    local.data[ENCRYPTED_PROFILE_KEY] = await encryptJson(legacy, passphrase);
+    await openEditor();
+    expect(document.querySelector("textarea")).toBeNull();
+    enter("Passphrase", passphrase);
+    await submit();
+    expect(JSON.parse(field("Custom fields (JSON)").value)).toEqual(legacy.custom);
+    expect(await getProfile()).toBeUndefined();
+    expect(local.set).not.toHaveBeenCalled();
+    const repaired = [{ ...legacy.custom[0], label: "Team" }];
+    enter("Custom fields (JSON)", JSON.stringify(repaired));
+    await submit();
+    expect(local.data[PROFILE_KEY]).toBeUndefined();
+    await lockProfile();
+    expect((await unlockProfile(passphrase)).profile).toEqual({ ...legacy, custom: repaired });
+  });
+
+  it("guards against stale repairs and still rejects unrelated schema errors", async () => {
+    local.data[PROFILE_KEY] = { ...QA_PROFILE, custom: [null] };
+    const expected = await loadProfile();
+    local.data[PROFILE_KEY] = { ...QA_PROFILE, custom: [false] };
+    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", { expected })).status).toBe("changed");
+    expect(await deleteProfile(expected)).toBe("changed");
+    expect(local.set).not.toHaveBeenCalled();
+    local.data[PROFILE_KEY] = { ...QA_PROFILE, identity: null, custom: [false] };
+    await expect(loadProfile()).rejects.toThrow("Invalid FormPilot profile");
+  });
+
   it("keeps first use short and reveals invalid custom fields for keyboard correction", async () => {
     await openEditor();
     expect(field("Given name").closest("details")).toBeNull();

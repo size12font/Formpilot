@@ -2,6 +2,40 @@ import { expect, fill, focusButton, requestCount, test } from "./fixtures";
 
 test.use({ build: "production" });
 
+test("offers repair for malformed legacy custom fields and preserves the original until save", async ({
+  context, extensionId
+}) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  const legacy = {
+    version: 1,
+    identity: { givenName: "Taylor", familyName: "" },
+    contact: { emails: [], phones: [] },
+    addresses: [],
+    custom: [{ key: "team", value: "Example" }]
+  };
+  await popup.evaluate((profile) => chrome.storage.local.set({ profile }), legacy);
+  await popup.reload();
+  const next = context.waitForEvent("page");
+  await popup.getByRole("button", { name: "Review profile" }).click();
+  const editor = await next;
+  const custom = editor.getByLabel("Custom fields (JSON)");
+  await expect(custom).toHaveValue(JSON.stringify(legacy.custom, null, 2));
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(custom).toBeFocused();
+  expect(await editor.evaluate(() => chrome.storage.local.get("profile"))).toEqual({ profile: legacy });
+  const corrected = [{ ...legacy.custom[0], label: "Team" }];
+  await custom.fill(JSON.stringify(corrected));
+  await save.click();
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  expect(await editor.evaluate(() => chrome.storage.local.get("profile"))).toEqual({
+    profile: { ...legacy, custom: corrected }
+  });
+  await popup.reload();
+  await expect(popup.getByRole("button", { name: "Preview this form" })).toBeVisible();
+});
+
 test("resolves conflicting email defaults and uses the saved choice on the next form", async ({
   context, extensionId, openTarget
 }) => {

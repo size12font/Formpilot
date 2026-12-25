@@ -58,21 +58,40 @@ async function sessionPassphrase(): Promise<string | undefined> {
   return typeof value === "string" && value.length ? value : undefined;
 }
 
+interface ProfileDraft {
+  profile: Profile;
+  invalidCustom?: unknown[];
+}
+
+// Older editors accepted any JSON array for custom fields. Keep that array
+// intact for repair, outside the typed profile used by the mapper.
+function readDraft(input: unknown): ProfileDraft {
+  try {
+    return { profile: parseProfile(input) };
+  } catch (error) {
+    if (!input || typeof input !== "object" || !("custom" in input) || !Array.isArray(input.custom)) {
+      throw error;
+    }
+    return { profile: parseProfile({ ...input, custom: [] }), invalidCustom: input.custom };
+  }
+}
+
 async function decryptProfile(encrypted: EncryptedPayload, passphrase: string) {
   const data = await decryptJson<unknown>(encrypted, passphrase).catch(() => undefined);
-  return data === undefined ? undefined : parseProfile(data);
+  return data === undefined ? undefined : readDraft(data);
 }
 
 function readPlaintext(plaintext: unknown, interrupted: boolean) {
-  if (plaintext != null) return parseProfile(plaintext);
+  if (plaintext != null) return readDraft(plaintext);
   if (!interrupted && typeof __FORMPILOT_QA_PROFILE__ !== "undefined" && __FORMPILOT_QA_PROFILE__) {
-    return parseProfile(QA_PROFILE);
+    return readDraft(QA_PROFILE);
   }
   return undefined;
 }
 
 interface ProfileSnapshot {
   profile: Profile | undefined;
+  invalidCustom?: unknown[];
   settings: Settings;
   encryptedVersion?: string;
 }
@@ -83,6 +102,7 @@ function changed(expected: ProfileSnapshot, current: ProfileSnapshot): boolean {
   return expected.encryptedVersion !== current.encryptedVersion ||
     expected.settings.encryptionEnabled !== current.settings.encryptionEnabled ||
     expected.settings.simulateTyping !== current.settings.simulateTyping ||
+    JSON.stringify(expected.invalidCustom) !== JSON.stringify(current.invalidCustom) ||
     JSON.stringify(expected.profile) !== JSON.stringify(current.profile);
 }
 
@@ -90,16 +110,17 @@ export async function loadProfile(): Promise<ProfileSnapshot & { locked: boolean
   const { settings, plaintext, encrypted } = await readStoredProfile();
   if (settings.encryptionEnabled && encrypted) {
     const passphrase = await sessionPassphrase();
-    const profile = passphrase ? await decryptProfile(encrypted, passphrase) : undefined;
-    return { settings, profile, locked: !profile, interrupted: false, encryptedVersion: encrypted.iv };
+    const draft = passphrase ? await decryptProfile(encrypted, passphrase) : undefined;
+    return { settings, ...(draft ?? { profile: undefined }), locked: !draft, interrupted: false, encryptedVersion: encrypted.iv };
   }
   const interrupted = settings.encryptionEnabled;
-  return { settings, profile: readPlaintext(plaintext, interrupted), locked: false, interrupted };
+  const draft = readPlaintext(plaintext, interrupted);
+  return { settings, ...(draft ?? { profile: undefined }), locked: false, interrupted };
 }
 
 export async function getProfile(): Promise<Profile | undefined> {
   const state = await loadProfile();
-  return state.interrupted ? undefined : state.profile;
+  return state.interrupted || state.invalidCustom ? undefined : state.profile;
 }
 
 // Serialise edits, credential changes and mapping writes. Chrome extension
@@ -112,10 +133,10 @@ export function unlockProfile(passphrase: string) {
   return withProfileLock(async () => {
     const { settings, encrypted } = await readStoredProfile();
     if (!settings.encryptionEnabled || !encrypted) throw new Error("No encrypted profile.");
-    const profile = await decryptProfile(encrypted, passphrase);
-    if (!profile) throw new Error("Unable to unlock profile.");
+    const draft = await decryptProfile(encrypted, passphrase);
+    if (!draft) throw new Error("Unable to unlock profile.");
     await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
-    return { profile, settings, encryptedVersion: encrypted.iv };
+    return { ...draft, settings, encryptedVersion: encrypted.iv };
   });
 }
 
@@ -138,7 +159,7 @@ export function saveProfile(
     const stored = await readStoredProfile();
     const target = readSettings(settings ?? stored.settings);
     let passphrase: string | undefined;
-    let current: Profile | undefined;
+    let current: ProfileDraft | undefined;
     if (stored.settings.encryptionEnabled && stored.encrypted) {
       passphrase = await sessionPassphrase();
       current = passphrase ? await decryptProfile(stored.encrypted, passphrase) : undefined;
@@ -146,8 +167,9 @@ export function saveProfile(
     } else {
       current = readPlaintext(stored.plaintext, stored.settings.encryptionEnabled);
     }
+    if (current?.invalidCustom && !expected) return { status: "changed" };
     if (expected && changed(expected, {
-      profile: current,
+      ...(current ?? { profile: undefined }),
       settings: stored.settings,
       ...(stored.settings.encryptionEnabled && stored.encrypted && { encryptedVersion: stored.encrypted.iv })
     })) return { status: "changed" };

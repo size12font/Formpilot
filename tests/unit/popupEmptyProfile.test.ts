@@ -54,6 +54,17 @@ it("offers recovery when storage is unavailable", async () => {
   expect(document.querySelector('[role="status"]')?.textContent).toMatch(/Could not read/);
 });
 
+it("routes a malformed legacy profile to repair and keeps the page untouched", async () => {
+  vi.mocked(loadProfile).mockResolvedValueOnce({ ...empty, profile: QA_PROFILE, invalidCustom: [null] });
+  const button = await mount();
+  expect(button.textContent).toBe("Review profile");
+  expect(document.querySelector('[role="status"]')?.textContent).toContain("custom fields");
+  expect(document.querySelector("main")?.dataset.profileFields).toBe("0");
+  await act(async () => { button.click(); });
+  expect(create).toHaveBeenCalledWith({ url: "chrome-extension://test/options.html" });
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
 it("clears stale success state and re-enables preview after a disconnected port", async () => {
   vi.mocked(loadProfile).mockResolvedValue({ ...empty, profile: QA_PROFILE });
   sendMessage.mockResolvedValueOnce({ ok: true, message: "Preview ready.", requestId: "first" })
