@@ -56,6 +56,49 @@ describe("cache v2", () => {
     ]);
   });
 
+  it("keeps manual corrections when an older preview verifies a different match", async () => {
+    await saveMappings("signature", [field], [
+      { fieldId: "email", profileKey: "custom.department", transform: "none" }
+    ]);
+    await saveVerifiedMappings("signature", [field], [entry], [
+      { fieldId: "email", status: "ok", expected: entry.value, actual: entry.value }
+    ]);
+    expect(await getCachedMappings("signature", [field])).toMatchObject([
+      { fieldId: "email", profileKey: "custom.department" }
+    ]);
+  });
+
+  it("rejects a save if its request expired while waiting for the profile lock", async () => {
+    await expect(saveMappings("signature", [field], [
+      { fieldId: "email", profileKey: "custom.department", transform: "none" }
+    ], "manual", undefined, "retired")).rejects.toThrow("Preview expired");
+    expect(data.get(CACHE_KEY)).toBeUndefined();
+  });
+
+  it("does not recreate deleted matches before the session cleanup event arrives", async () => {
+    vi.mocked(chrome.storage.session.get).mockResolvedValueOnce({
+      "activeRequest:stale": { version: 1, expiresAt: Date.now() + 60_000 }
+    });
+    await expect(saveVerifiedMappings("signature", [field], [entry], [
+      { fieldId: "email", status: "ok", expected: entry.value, actual: entry.value }
+    ], "stale")).rejects.toThrow("Preview expired");
+    expect(data.get(CACHE_KEY)).toBeUndefined();
+  });
+
+  it("does not reuse a correction across reused wizard controls", async () => {
+    const url = "https://example.test/steps";
+    const original = { ...field, sectionHeading: "Shipping", placeholder: "Your email" };
+    const signature = await formSignature(url, [original]);
+    for (const change of [
+      { sectionHeading: "Billing" },
+      { placeholder: "Recipient email" },
+      { controlKind: "combobox" as const },
+      { maxLength: 8 }
+    ]) {
+      expect(await formSignature(url, [{ ...original, ...change }])).not.toBe(signature);
+    }
+  });
+
   it("does not store failed verification", async () => {
     await saveVerifiedMappings("signature", [field], [entry], [
       { fieldId: "email", status: "cleared", expected: entry.value, actual: "" }

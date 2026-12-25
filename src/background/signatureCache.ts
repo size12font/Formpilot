@@ -1,4 +1,5 @@
-import { CACHE_KEY, CACHE_KEY_V1, getLocal, setLocal } from "../shared/storage";
+import { CACHE_KEY, CACHE_KEY_V1, getLocal, getProfile, setLocal, withProfileLock } from "../shared/storage";
+import { getActiveRequest } from "./requestStore";
 import { fieldKey, sha256Hex } from "../shared/signature";
 import { TRANSFORMS } from "../shared/types";
 import type {
@@ -33,8 +34,10 @@ async function writeCache(cache: CachedMapping[]): Promise<void> {
 }
 
 export async function discardLegacyCache(): Promise<void> {
-  await chrome.storage.local.remove(CACHE_KEY_V1);
-  await writeCache(await readCache());
+  await withProfileLock(async () => {
+    await chrome.storage.local.remove(CACHE_KEY_V1);
+    await writeCache(await readCache());
+  });
 }
 
 export async function getCachedMappings(
@@ -66,7 +69,8 @@ export async function saveMappings(
   fields: FieldDescriptor[],
   corrections: MappingCorrection[],
   source: "verified-auto" | "manual" = "manual",
-  verifiedAt?: number
+  verifiedAt?: number,
+  requestId?: string
 ): Promise<void> {
   const mappings: CachedMapping["mappings"] = [];
   for (const correction of corrections) {
@@ -83,41 +87,38 @@ export async function saveMappings(
   }
   if (!mappings.length) return;
 
-  const now = Date.now();
-  const cache = await readCache();
-  const current = cache.find((entry) => entry.signature === signature);
-
-  if (current) {
-    const nextByKey = new Map(
-      current.mappings.map((mapping) => [
-        `${mapping.fieldKey}:${mapping.occurrence ?? 0}`,
-        mapping
-      ])
-    );
-    mappings.forEach((mapping) =>
-      nextByKey.set(`${mapping.fieldKey}:${mapping.occurrence ?? 0}`, mapping)
-    );
-    current.mappings = [...nextByKey.values()];
-    current.lastUsed = now;
-    current.hitCount += 1;
-  } else {
-    cache.push({
-      version: 2,
-      signature,
-      mappings,
-      hitCount: 1,
-      lastUsed: now,
-      createdAt: now
-    });
-  }
-  await writeCache(cache);
+  // Serialise the entire read/merge/write with profile deletion and other
+  // saves. A preview may have been retired while its keys were being hashed.
+  await withProfileLock(async () => {
+    if (requestId && (!await getActiveRequest(requestId) || !await getProfile())) {
+      throw new Error("Preview expired");
+    }
+    const now = Date.now();
+    const cache = await readCache();
+    const current = cache.find((entry) => entry.signature === signature);
+    if (current) {
+      // The hashed field key already includes the occurrence.
+      const nextByKey = new Map(current.mappings.map((mapping) => [mapping.fieldKey, mapping]));
+      for (const mapping of mappings) {
+        if (source === "verified-auto" && nextByKey.get(mapping.fieldKey)?.source === "manual") continue;
+        nextByKey.set(mapping.fieldKey, mapping);
+      }
+      current.mappings = [...nextByKey.values()];
+      current.lastUsed = now;
+      current.hitCount += 1;
+    } else {
+      cache.push({ version: 2, signature, mappings, hitCount: 1, lastUsed: now, createdAt: now });
+    }
+    await writeCache(cache);
+  });
 }
 
 export async function saveVerifiedMappings(
   signature: string,
   fields: FieldDescriptor[],
   entries: FillPlanEntry[],
-  results: VerifyResult[]
+  results: VerifyResult[],
+  requestId?: string
 ): Promise<void> {
   const ok = new Set(results.filter((result) => result.status === "ok").map((result) => result.fieldId));
   const corrections = entries
@@ -128,6 +129,6 @@ export async function saveVerifiedMappings(
       transform: entry.transform
     }));
   if (corrections.length > 0) {
-    await saveMappings(signature, fields, corrections, "verified-auto", Date.now());
+    await saveMappings(signature, fields, corrections, "verified-auto", Date.now(), requestId);
   }
 }

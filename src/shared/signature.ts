@@ -17,6 +17,11 @@ export function fieldKey(field: FieldDescriptor): string {
     field.domId ?? "",
     field.autocomplete ?? "",
     field.label ?? "",
+    field.placeholder ?? "",
+    field.sectionHeading ?? "",
+    field.form?.label ?? "",
+    field.controlKind ?? "",
+    field.maxLength ?? null,
     String(field.occurrence ?? field.ref?.occurrence ?? 0)
   ]);
 }
