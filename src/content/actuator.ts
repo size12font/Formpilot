@@ -96,7 +96,7 @@ function choose<T extends HTMLElement>(
   if (entry.selectedOptionValue !== undefined) {
     const matches = options.filter((option) => option.value === entry.selectedOptionValue);
     const match = matches[0];
-    if (matches.length !== 1 || !match || (entry.value !== match.text && entry.value !== match.value)) {
+    if (matches.length !== 1 || !match || entry.value !== (match.text || match.value)) {
       return undefined;
     }
     return match.element;
@@ -123,11 +123,13 @@ function fillContentEditable(element: HTMLElement, entry: FillPlanEntry): boolea
   return true;
 }
 
-function waitForOptions(element: HTMLElement): Promise<void> {
-  if (ariaOptions(element).length) return Promise.resolve();
+function waitForOption(element: HTMLElement, entry: FillPlanEntry): Promise<void> {
+  // Async menus can start with unrelated rows and stream in more results.
+  const ready = () => !element.isConnected || Boolean(choose(entry, ariaOptions(element)));
+  if (ready()) return Promise.resolve();
   return new Promise((resolve) => {
     const observer = new MutationObserver(() => {
-      if (!element.isConnected || ariaOptions(element).length) finish();
+      if (ready()) finish();
     });
     function finish() {
       clearTimeout(timeout);
@@ -138,15 +140,19 @@ function waitForOptions(element: HTMLElement): Promise<void> {
     observer.observe(domRootFor(element), {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
-      attributeFilter: ["aria-controls", "aria-owns", "hidden", "aria-hidden", "style", "class"]
+      attributeFilter: [
+        "aria-controls", "aria-owns", "aria-busy", "aria-disabled", "aria-label", "data-value",
+        "role", "id", "disabled", "hidden", "aria-hidden", "style", "class"
+      ]
     });
   });
 }
 
 async function fillCombobox(element: HTMLElement, entry: FillPlanEntry): Promise<boolean> {
   if (element.getAttribute("aria-expanded") !== "true") element.click();
-  await waitForOptions(element);
+  await waitForOption(element, entry);
   if (!stillEmpty(element, entry)) return false;
   const option = choose(entry, ariaOptions(element));
   // Enter may submit the form. An unresolved menu always stays manual.

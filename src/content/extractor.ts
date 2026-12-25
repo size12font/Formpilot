@@ -21,7 +21,7 @@ const CANDIDATE_SELECTOR = [
 ].join(",");
 
 function isPlaceholderOption(option: HTMLOptionElement): boolean {
-  return !option.value.trim() || isPlaceholderText(option.text);
+  return !option.value.trim() || isPlaceholderText(option.label);
 }
 
 function isPlaceholderText(value: string): boolean {
@@ -40,7 +40,11 @@ const DEFAULT_FRAME: FrameRef = {
 const seenCandidates = new WeakSet<Element>();
 let idCounter = 0;
 export const elementByFieldId = new Map<string, Element>();
-const snapshotByFieldId = new Map<string, { descriptor: FieldDescriptor; owner: Element | null }>();
+const snapshotByFieldId = new Map<string, {
+  descriptor: FieldDescriptor;
+  owner: Element | null;
+  menuId: string | null;
+}>();
 
 function composedParent(element: Element): Element | null {
   if (element.assignedSlot) return element.assignedSlot;
@@ -150,7 +154,7 @@ export function radioGroupElements(element: HTMLInputElement): HTMLInputElement[
 export function nativeOptions(element: HTMLSelectElement) {
   return Array.from(element.options).filter((option) =>
     !option.disabled && !option.closest("optgroup[disabled],[hidden]") && !isPlaceholderOption(option)
-  ).map((option) => ({ value: option.value, text: option.text.trim(), element: option }));
+  ).map((option) => ({ value: option.value, text: option.label.trim(), element: option }));
 }
 
 export function radioOptions(element: HTMLInputElement) {
@@ -163,19 +167,50 @@ export function radioOptions(element: HTMLInputElement) {
     }));
 }
 
+function menuId(element: Element): string | null {
+  return element.matches("[role='combobox']")
+    ? element.getAttribute("aria-controls") || element.getAttribute("aria-owns")
+    : null;
+}
+
 function optionRoot(element: Element): Element | null {
-  if (element.getAttribute("role") !== "combobox") return element;
-  const ownerId = element.getAttribute("aria-controls") || element.getAttribute("aria-owns");
-  if (!ownerId) return element;
-  const owner = domRootFor(element).getElementById(ownerId);
-  return owner?.matches("[role='listbox']:not([aria-multiselectable='true'])") ? owner : null;
+  const id = menuId(element);
+  if (!id) return element;
+  const root = domRootFor(element);
+  const owner = root.getElementById(id);
+  if (!owner?.matches("[role='listbox']:not([aria-multiselectable='true' i])")) return null;
+  // Many menus are portalled outside the form. They may be unowned, but
+  // cannot belong to a different form or have another possible controller.
+  const form = owner.closest("form,[role='form']");
+  if (form && form !== formOwner(element)) return null;
+  if (Array.from(root.querySelectorAll("[role='combobox']")).some((other) =>
+    other !== element && menuId(other) === id
+  )) return null;
+  if (Array.from(root.querySelectorAll("[id]")).some((other) => other !== owner && other.id === id)) return null;
+  return owner;
+}
+
+function ownedOptions(element: Element): HTMLElement[] {
+  const owner = optionRoot(element);
+  if (!owner) return [];
+  const selector = element.matches("[role='radiogroup']") ? "[role='radio']" : "[role='option']";
+  return Array.from(owner.querySelectorAll<HTMLElement>(selector)).filter((option) =>
+    option.closest("[role='radiogroup'],[role='listbox'],[role='combobox']") === owner
+  );
+}
+
+function ariaOptionValue(option: HTMLElement): string {
+  return option.getAttribute("data-value") || option.getAttribute("aria-label") || option.textContent?.trim() || "";
 }
 
 export function ariaSelection(element: Element): string | undefined {
-  const selected = optionRoot(element)?.querySelector("[aria-selected='true'],[aria-checked='true']");
-  const value = element.getAttribute("aria-valuetext") || element.getAttribute("data-value") ||
-    selected?.getAttribute("data-value") || selected?.textContent?.trim() ||
-    selected?.getAttribute("aria-label");
+  if (element.matches("[role='radiogroup'],[role='listbox'],[role='combobox']")) {
+    const selected = ownedOptions(element).find((option) =>
+      option.matches("[aria-selected='true' i],[aria-checked='true' i]")
+    );
+    if (selected) return ariaOptionValue(selected);
+  }
+  const value = element.getAttribute("data-value") || element.getAttribute("aria-valuetext");
   if (value) return value;
   // A select-only combobox may render the current value as plain button text.
   if (element.matches("[role='combobox']:not(input)") && !element.querySelector("[role='option']")) {
@@ -186,18 +221,15 @@ export function ariaSelection(element: Element): string | undefined {
 }
 
 export function ariaOptions(element: HTMLElement) {
-  const owner = optionRoot(element);
-  if (!owner) return [];
-  const selector = element.matches("[role='radiogroup']") ? "[role='radio']" : "[role='option']";
-  return Array.from(owner.querySelectorAll<HTMLElement>(selector))
+  return ownedOptions(element)
     .filter((option) =>
-      option.closest("[role='radiogroup'],[role='listbox'],[role='combobox']") === owner &&
+      !option.closest("[aria-busy='true' i]") &&
       !option.matches("input,select,textarea,[contenteditable],[role='textbox']") &&
       !option.querySelector("input,select,textarea,[contenteditable],[role='textbox']") &&
       isInteractable(option) && isVisible(option) && safeActivation(option)
     )
     .map((option) => ({
-      value: option.getAttribute("data-value") || option.getAttribute("aria-label") || option.textContent?.trim() || "",
+      value: ariaOptionValue(option),
       text: option.textContent?.trim() || option.getAttribute("aria-label") || "",
       element: option
     }));
@@ -314,10 +346,11 @@ export function resolveFieldElement(fieldId: string): Element | null {
 }
 
 export function descriptorForFieldId(fieldId: string): FieldDescriptor | null {
-  const descriptor = snapshotByFieldId.get(fieldId)?.descriptor;
+  const snapshot = snapshotByFieldId.get(fieldId);
   const element = resolveFieldElement(fieldId);
-  if (!descriptor || !element || !isInteractable(element) || !isVisible(element)) return null;
-  return { ...descriptor, currentValue: hasValue(element) ? "prefilled" : undefined };
+  if (!snapshot || !element || !isInteractable(element) || !isVisible(element)) return null;
+  if (snapshot.menuId && menuId(element) !== snapshot.menuId) return null;
+  return { ...snapshot.descriptor, currentValue: hasValue(element) ? "prefilled" : undefined };
 }
 
 function descriptorFor(
@@ -392,7 +425,7 @@ function descriptorFor(
   };
   elementByFieldId.set(id, element);
   elementByFieldId.set(localId, element);
-  const snapshot = { descriptor, owner: formOwner(element) };
+  const snapshot = { descriptor, owner: formOwner(element), menuId: menuId(element) };
   snapshotByFieldId.set(id, snapshot);
   snapshotByFieldId.set(localId, snapshot);
   return descriptor;
@@ -412,12 +445,10 @@ export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[
 
   for (const root of roots) {
     const textIndex = prepareTextIndex(root);
-    const ownedMenus = new Set(
-      Array.from(root.querySelectorAll("[role='combobox']"), optionRoot)
-    );
+    const ownedMenus = new Set(Array.from(root.querySelectorAll("[role='combobox']"), menuId));
     root.querySelectorAll(CANDIDATE_SELECTOR).forEach((element) => {
       seenCandidates.add(element);
-      if (element.matches("[role='listbox']") && ownedMenus.has(element)) return;
+      if (element.id && element.matches("[role='listbox']") && ownedMenus.has(element.id)) return;
       let groupKey: string | undefined;
       if (element instanceof HTMLInputElement && element.type === "radio" && element.name) {
         groupKey = `${element.form ? formRef(element).key : domRootScope(root)}:${element.name}`;

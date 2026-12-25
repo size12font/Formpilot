@@ -28,16 +28,14 @@ function normalizeText(value: string): string {
 }
 
 function semanticallyEqual(entry: FillPlanEntry, actual: string): boolean {
-  const expected = entry.selectedOptionValue ?? entry.value;
+  // Native values are identifiers. A different option can have the old
+  // display text as its value, or differ from the intended ID only by case.
+  if (entry.selectedOptionValue !== undefined) return actual === entry.selectedOptionValue;
   if (entry.transform.startsWith("phone:")) {
-    return actual.replace(/\D/g, "") === expected.replace(/\D/g, "");
+    const digits = entry.value.replace(/\D/g, "");
+    return Boolean(digits) && actual.replace(/\D/g, "") === digits;
   }
-  if (entry.controlKind === "native-select" || entry.controlKind === "radio-group" ||
-      entry.controlKind === "listbox" || entry.controlKind === "combobox") {
-    return normalizeText(actual) === normalizeText(expected) ||
-      normalizeText(actual) === normalizeText(entry.value);
-  }
-  return normalizeText(actual) === normalizeText(expected);
+  return normalizeText(actual) === normalizeText(entry.value);
 }
 
 function errorText(element: Element): string | undefined {

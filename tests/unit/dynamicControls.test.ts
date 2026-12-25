@@ -146,6 +146,32 @@ describe("changes between preview and fill", () => {
 });
 
 describe("option safety", () => {
+  it("binds the preview to the displayed option label even when the value matches the old label", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="">Choose</option>
+        <option value="Canada" label="Canada">CA</option>
+      </select>`;
+    const field = extractFields()[0]!;
+    expect(field.options).toEqual([{ value: "Canada", text: "Canada" }]);
+    const select = document.querySelector("select")!;
+    select.options[1]!.label = "Germany";
+    const entry = { ...ready(field, "Canada"), selectedOptionValue: "Canada" };
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(select.value).toBe("");
+  });
+
+  it("does not verify a different native value that happens to equal the reviewed label", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="">Choose</option>
+        <option value="CA">Canada</option><option value="Canada">Germany</option>
+      </select>`;
+    const entry = { ...ready(extractFields()[0]!, "Canada"), selectedOptionValue: "CA" };
+    const select = document.querySelector("select")!;
+    select.onchange = () => { select.selectedIndex = 2; };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+  });
+
   it("skips an option disabled after preview rather than selecting a different value", async () => {
     document.body.innerHTML = `
       <select aria-label="Country"><option value="">Choose</option>
@@ -236,6 +262,77 @@ describe("option safety", () => {
     await vi.runAllTimersAsync();
     expect((await attempt).status).toBe("filled");
     expect(onAction).not.toHaveBeenCalled();
+    expect(verifyEntries([entry])[0]?.status).toBe("ok");
+  });
+
+  it("waits for the requested option even if an earlier batch is visible", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <input role="combobox" aria-controls="choices" aria-label="Country">
+      <div role="listbox" id="choices"><span role="option">France</span></div>`;
+    const input = document.querySelector("input")!;
+    input.onclick = () => {
+      setTimeout(() => {
+        const choice = document.createElement("span");
+        choice.setAttribute("role", "option");
+        choice.textContent = "Canada";
+        choice.onclick = () => { input.value = "Canada"; };
+        document.getElementById("choices")!.append(choice);
+      }, 100);
+    };
+    const attempt = fillEntry(ready(extractFields()[0]!, "Canada"), direct);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(input.value).toBe("Canada");
+    expect((await attempt).status).toBe("filled");
+  });
+
+  it.each(["another form", "another combobox", "a changed menu", "a duplicate id"])(
+    "rejects menu ownership conflicts with %s", async (conflict) => {
+      vi.useFakeTimers();
+      document.body.innerHTML = `
+        <form><input role="combobox" aria-controls="choices" aria-label="Country"></form>
+        <div role="listbox" id="choices"><span role="option">Canada</span></div>`;
+      const input = document.querySelector("input")!;
+      const menu = document.getElementById("choices")!;
+      const entry = ready(extractFields()[0]!, "Canada");
+      const onAction = vi.fn();
+      menu.addEventListener("click", onAction);
+      if (conflict === "another form") document.body.appendChild(document.createElement("form")).append(menu);
+      if (conflict === "another combobox") input.after(input.cloneNode());
+      if (conflict === "a duplicate id") menu.after(menu.cloneNode(true));
+      if (conflict === "a changed menu") {
+        input.onclick = () => {
+          menu.id = "other";
+          input.setAttribute("aria-controls", "other");
+        };
+      }
+      const attempt = fillEntry(entry, direct);
+      await vi.runAllTimersAsync();
+      expect((await attempt).status).toBe("blocked");
+      expect(onAction).not.toHaveBeenCalled();
+    }
+  );
+
+  it("does not verify a selected option in a nested unrelated listbox", () => {
+    document.body.innerHTML = `
+      <div role="listbox" aria-label="Country"><div role="option">France</div>
+        <div role="listbox"><div role="option" aria-selected="true">Canada</div></div>
+      </div>`;
+    const field = extractFields()[0]!;
+    expect(field.currentValue).toBeUndefined();
+    expect(verifyEntries([ready(field, "Canada")])[0]?.status).toBe("cleared");
+  });
+
+  it("uses the same identifier for selection and verification in a labelled ARIA option", async () => {
+    document.body.innerHTML = `
+      <div role="listbox" aria-label="Country">
+        <div role="option" aria-label="Canada">CA</div>
+      </div>`;
+    const field = extractFields()[0]!;
+    const option = document.querySelector<HTMLElement>("[role=option]")!;
+    option.onclick = () => option.setAttribute("aria-selected", "true");
+    const entry = { ...ready(field, "CA"), selectedOptionValue: "Canada" };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
     expect(verifyEntries([entry])[0]?.status).toBe("ok");
   });
 
