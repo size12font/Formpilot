@@ -146,6 +146,29 @@ describe("changes between preview and fill", () => {
     expect(extractFields()).toHaveLength(0);
   });
 
+  it.each(["overflow-x: hidden", "overflow-y: clip", "content-visibility: hidden"])(
+    "stops when a shadow host conceals the field on focus with %s", async (style) => {
+      const host = document.body.appendChild(document.createElement("div"));
+      vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1, 1));
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = '<input aria-label="First name">';
+      const field = extractFields()[0]!;
+      const input = root.querySelector("input")!;
+      input.onfocus = () => { host.style.cssText = style; };
+      expect((await fillEntry(ready(field), direct)).status).toBe("blocked");
+      expect(input.value).toBe("");
+    }
+  );
+
+  it("leaves tiny traps alone and keeps a reachable field inside a scrollable pane", () => {
+    document.body.innerHTML = `
+      <input id="tiny" aria-label="First name">
+      <section style="overflow-y:auto"><input id="reachable" aria-label="First name"></section>`;
+    vi.spyOn(document.querySelector("#tiny")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1, 1));
+    vi.spyOn(document.querySelector("#reachable")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 800, 160, 30));
+    expect(extractFields().map((field) => field.domId)).toEqual(["reachable"]);
+  });
+
   it("keeps prefilled values and closed preview controls out of extraction metadata", () => {
     document.body.innerHTML = `
       <input type="password" value="synthetic-password">

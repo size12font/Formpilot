@@ -66,6 +66,7 @@ function safetySignals(element: Element): string[] {
   const modal = activeModal();
   let insideModal = !modal;
   const rect = element.getBoundingClientRect();
+  let { left, top, right, bottom } = rect;
   // closest() stops at a shadow root and opacity isn't inherited. Check the
   // rendered chain, including slots and shadow hosts, before every write.
   for (let node: Element | null = element; node; node = composedParent(node)) {
@@ -74,12 +75,28 @@ function safetySignals(element: Element): string[] {
       return ["hidden-ancestor"];
     }
     const style = getComputedStyle(node);
-    if (["hidden", "collapse"].includes(style.visibility) || style.display === "none") {
+    if (["hidden", "collapse"].includes(style.visibility) || style.display === "none" || style.contentVisibility === "hidden") {
       return ["hidden-style"];
     }
     if (Number.parseFloat(style.opacity || "1") <= 0.01) return ["opacity-zero"];
     if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
       return ["clipped"];
+    }
+    // A collapsed wrapper can leave a full-size rectangle on its child.
+    // Scrollable panes remain reachable, and a modal escapes its ancestors.
+    if (node === element || style.display === "contents" || (modal && insideModal && node !== modal)) continue;
+    const clipX = style.overflowX === "hidden" || style.overflowX === "clip";
+    const clipY = style.overflowY === "hidden" || style.overflowY === "clip";
+    if (clipX || clipY) {
+      const bounds = node.getBoundingClientRect();
+      if (clipX) {
+        left = Math.max(left, bounds.left);
+        right = Math.min(right, bounds.right);
+      }
+      if (clipY) {
+        top = Math.max(top, bounds.top);
+        bottom = Math.min(bottom, bounds.bottom);
+      }
     }
   }
   if (!insideModal) return ["inert"];
@@ -88,7 +105,7 @@ function safetySignals(element: Element): string[] {
   if (rect.right + scrollX < 0 || rect.bottom + scrollY < 0 || rect.left > innerWidth) {
     signals.push("offscreen");
   }
-  if (rect.width <= 0 || rect.height <= 0 || element.getClientRects().length === 0) {
+  if (right - left <= 1 || bottom - top <= 1 || element.getClientRects().length === 0) {
     signals.push("zero-area");
   }
   return signals.length === 0 ? ["visible"] : signals;

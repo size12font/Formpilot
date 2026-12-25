@@ -9,6 +9,26 @@ async function preview(page: Page, tabId: number, extensionId: string) {
   return popup;
 }
 
+test("skips clipped fields before preview and on focus but fills a scrollable field", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form>
+      <div style="overflow:hidden;height:0"><input type="email" aria-label="Email" id="clipped"></div>
+      <div style="overflow:clip"><input type="email" aria-label="Email" id="collapsing"></div>
+      <div style="height:40px;overflow:auto">
+        <div style="height:120px"></div><input type="email" aria-label="Email" id="reachable">
+      </div>
+    </form>`;
+    const input = document.querySelector<HTMLInputElement>("#collapsing")!;
+    input.onfocus = () => { input.parentElement!.style.height = "0"; };
+  });
+  await preview(page, tabId, extensionId);
+  await fill(page, 2, "Verified 1 of 2.");
+  await expect(page.locator("#clipped")).toHaveValue("");
+  await expect(page.locator("#collapsing")).toHaveValue("");
+  await expect(page.locator("#reachable")).toHaveValue("avery.example@example.com");
+});
+
 test("reviews a single form when a hidden control named id masks each form's ID", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
   await page.evaluate(() => {
