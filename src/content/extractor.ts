@@ -132,7 +132,8 @@ function hasValue(element: Element): boolean {
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox") return element.checked;
     if (element.type === "radio") return radioGroupElements(element).some((radio) => radio.checked);
-    if (element.value) return true;
+    // Incomplete date/number edits can be visible with an empty DOM value.
+    if (element.value || element.validity.badInput) return true;
   }
   if (element instanceof HTMLSelectElement) {
     const selected = element.selectedOptions[0];

@@ -26,7 +26,7 @@ function assignNativeValue(
   setter?.call(element, value);
 }
 
-function emitInput(element: HTMLElement, value: string, data: string | null = value): void {
+function emitInput(element: HTMLElement, data: string): void {
   element.dispatchEvent(
     new InputEvent("input", { bubbles: true, inputType: "insertText", data })
   );
@@ -62,7 +62,7 @@ async function typeChars(
     if (!element.dispatchEvent(before) || !unchanged()) return false;
     prefix += char;
     assignNativeValue(element, prefix);
-    emitInput(element, prefix, char);
+    emitInput(element, char);
     element.dispatchEvent(new KeyboardEvent("keyup", { key: char, bubbles: true }));
     await wait(10);
   }
@@ -76,11 +76,16 @@ async function fillText(
 ): Promise<boolean> {
   element.focus();
   if (!stillEmpty(element, entry)) return false;
-  if (options.simulateTyping) {
+  // Native date and number controls discard incomplete values such as "2"
+  // in a date or a leading minus sign. Give them the complete value once.
+  const textControl = element instanceof HTMLTextAreaElement ||
+    ["text", "search", "tel", "url", "email"].includes(element.type);
+  if (options.simulateTyping && textControl) {
     if (!await typeChars(element, entry)) return false;
   } else {
     assignNativeValue(element, entry.value);
-    emitInput(element, entry.value);
+    if (!element.value) return false;
+    emitInput(element, element.value);
   }
   element.dispatchEvent(new Event("change", { bubbles: true }));
   element.blur();
