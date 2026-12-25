@@ -1,6 +1,6 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { countryCandidates, countryIso2, countryName } from "./countries";
-import { bestFuzzyOption } from "./fuzzy";
+import { normalizeText } from "./fuzzy";
 import { getProfileValue } from "./profile";
 import type { FieldDescriptor, Profile, TransformName } from "./types";
 
@@ -152,19 +152,19 @@ export function transformProfileValue(
       .join(" ");
   }
 
-  if (transform === "select:match-option" && field?.options) {
-    const options = field.options;
-    const targets = profileKey.toLowerCase().includes("country")
+  if (field?.options) {
+    // The visible label and the value written must describe the same unique option.
+    const targets = /\.(country|passportIssuingCountry|nationality)$/.test(profileKey)
       ? countryCandidates(raw, pageLang)
-      : [raw];
-    const match = targets
-      // Country aliases must match exactly: "CA" is a substring of "America".
-      .map((target) => bestFuzzyOption(target, options, profileKey.toLowerCase().includes("country") ? 1 : 0.75))
-      .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null)
-      .sort((left, right) => right.score - left.score)[0];
-    if (match) {
-      selectedOptionValue = match.option.value;
-      value = match.option.text || match.option.value;
+      : [value];
+    const aliases = new Set(targets.map(normalizeText).filter(Boolean));
+    const matches = field.options.filter((option) =>
+      aliases.has(normalizeText(option.text)) || aliases.has(normalizeText(option.value))
+    );
+    const match = matches[0];
+    if (match && matches.length === 1 && field.options.filter((option) => option.value === match.value).length === 1) {
+      selectedOptionValue = match.value;
+      value = match.text || match.value;
     }
   }
 

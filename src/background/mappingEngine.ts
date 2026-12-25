@@ -498,13 +498,16 @@ function entryFromCandidate(
   pageLang: string,
   candidate: MappingCandidate
 ): FillPlanEntry {
+  const transform = field.options && candidate.transform === "none" && candidate.profileKey !== "SKIP"
+    ? "select:match-option"
+    : candidate.transform;
   const base = {
     fieldId: field.id,
     ...(field.ref ? { ref: field.ref } : {}),
     ...(field.formKey ? { formKey: field.formKey } : {}),
     ...(field.controlKind ? { controlKind: field.controlKind } : {}),
     profileKey: candidate.profileKey,
-    transform: candidate.transform,
+    transform,
     confidence: candidate.confidence,
     label: field.label
   };
@@ -526,7 +529,7 @@ function entryFromCandidate(
   const transformed = transformProfileValue(
     profile,
     candidate.profileKey,
-    candidate.transform,
+    transform,
     field,
     pageLang
   );
@@ -535,14 +538,9 @@ function entryFromCandidate(
     return { ...base, value: "", status: "low-confidence" };
   }
 
-  const selectedOptionValue =
-    candidate.selectedOptionValue &&
-    field.options?.some((option) => option.value === candidate.selectedOptionValue)
-      ? candidate.selectedOptionValue
-      : transformed.selectedOptionValue;
-
+  const { selectedOptionValue } = transformed;
   const status =
-    candidate.transform === "select:match-option" && !selectedOptionValue
+    (field.options || transform === "select:match-option") && !selectedOptionValue
       ? "unresolved-option"
       : "ready";
 

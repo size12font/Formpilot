@@ -57,7 +57,11 @@ export function fuzzyScore(needle: string, haystack: string): number {
   const b = normalizeText(haystack);
   if (!a || !b) return 0;
   if (a === b) return 1;
-  if (a.includes(b) || b.includes(a)) return 0.92;
+  // A code or part of a word is not a match ("CA" in "America", "Male" in "Female").
+  if (a.length <= 2 || b.length <= 2) return 0;
+  if (a.startsWith(b + " ") || b.startsWith(a + " ")) return 0.92;
+  // Bound edit-distance work on long page-supplied strings.
+  if (a.length > 256 || b.length > 256) return 0;
 
   const distance = levenshtein(a, b);
   const editScore = 1 - distance / Math.max(a.length, b.length);
@@ -71,14 +75,20 @@ export function bestFuzzyOption<T extends FuzzyOption>(
   threshold = 0.75
 ): FuzzyMatch<T> | null {
   let best: FuzzyMatch<T> | null = null;
+  let tied = false;
 
   for (const option of options) {
     const score = Math.max(
       fuzzyScore(target, option.text),
       fuzzyScore(target, option.value)
     );
-    if (!best || score > best.score) best = { option, score };
+    if (!best || score > best.score) {
+      best = { option, score };
+      tied = false;
+    } else if (score === best.score) {
+      tied = true;
+    }
   }
 
-  return best && best.score >= threshold ? best : null;
+  return best && !tied && best.score >= threshold ? best : null;
 }
