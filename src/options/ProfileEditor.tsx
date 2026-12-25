@@ -15,9 +15,25 @@ import type { Profile } from "../shared/types";
 
 type ProfileState = Awaited<ReturnType<typeof loadProfile>>;
 
+// Decide once per loaded draft. Clearing the last field in a section should
+// never collapse it under the keyboard cursor.
+function expandedSections(profile: Profile) {
+  const { middleName, dateOfBirth, gender, nationality, placeOfBirth } = profile.identity;
+  return {
+    personal: [middleName, dateOfBirth, gender, nationality, placeOfBirth].some(Boolean),
+    addresses: profile.addresses.map(({ street, streetNumber, line2, city, region, postalCode, country }) =>
+      profile.addresses.length > 1 || [street, streetNumber, line2, city, region, postalCode, country].some(Boolean)
+    ),
+    documents: Object.values(profile.documents ?? {}).some(Boolean),
+    work: Object.values(profile.work ?? {}).some(Boolean),
+    custom: profile.custom.length > 0
+  };
+}
+
 export function ProfileEditor() {
   const [mode, setMode] = useState<"loading" | "edit" | "locked" | "error">("loading");
   const [profile, setProfile] = useState(cloneEmptyProfile);
+  const [expanded, setExpanded] = useState(() => expandedSections(EMPTY_PROFILE));
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [original, setOriginal] = useState<ProfileState>();
   const savedEncrypted = original?.settings.encryptionEnabled && !original.interrupted;
@@ -42,6 +58,7 @@ export function ProfileEditor() {
 
   const replaceDraft = (next: Profile) => {
     setProfile(next);
+    setExpanded(expandedSections(next));
     setCustomJson(JSON.stringify(next.custom, null, 2));
     setError("");
     clearPasswords();
@@ -101,6 +118,8 @@ export function ProfileEditor() {
       return parseProfile({ ...profile, custom: JSON.parse(customJson) });
     } catch {
       setError("Check the custom fields. Each item needs a unique key, a label and a value.");
+      const section = customInput.current?.closest("details");
+      if (section) section.open = true;
       customInput.current?.focus();
     }
   };
@@ -289,19 +308,17 @@ export function ProfileEditor() {
         </header>
         <fieldset disabled={busy}>
           <p>Your details stay in this browser until you choose to fill a form. Review each value before filling.</p>
-          {(profile.contact.emails.length > 1 || profile.contact.phones.length > 1 || profile.addresses.length > 1) &&
-            <p>Only the first email, phone and address appear here. Saving keeps the other entries.</p>}
-          <ProfileFields profile={profile} setProfile={setProfile} />
+          <ProfileFields profile={profile} setProfile={setProfile} expanded={expanded} />
 
-          <section>
-            <h2>Custom fields</h2>
+          <details open={expanded.custom}>
+            <summary>Custom fields</summary>
             <label>
               Custom fields (JSON)
               <textarea ref={customInput} value={customJson} aria-describedby="custom-example"
                 onInput={(event) => setCustomJson(event.currentTarget.value)} spellcheck={false} />
             </label>
             <p id="custom-example">Example <code>{'[{"key":"team","label":"Team","value":"Design"}]'}</code></p>
-          </section>
+          </details>
 
           <section class="checks">
             <h2>Settings</h2>
@@ -359,13 +376,25 @@ export function ProfileEditor() {
   );
 }
 
-function ProfileFields({ profile, setProfile }: {
+function patchEntry<T>(items: T[], index: number, fallback: T, patch: Partial<T>): T[] {
+  const next = items.slice();
+  next[index] = { ...(next[index] ?? fallback), ...patch };
+  return next;
+}
+
+function entryLabel(label: string, index: number, total: number): string {
+  if (total === 1) return "";
+  return ` ${index + 1}${label ? ` (${label})` : ""}`;
+}
+
+function ProfileFields({ profile, setProfile, expanded }: {
   profile: Profile;
   setProfile: Dispatch<StateUpdater<Profile>>;
+  expanded: ReturnType<typeof expandedSections>;
 }) {
-  const email = profile.contact.emails[0] ?? EMPTY_PROFILE.contact.emails[0]!;
-  const phone = profile.contact.phones[0] ?? EMPTY_PROFILE.contact.phones[0]!;
-  const address = profile.addresses[0] ?? EMPTY_PROFILE.addresses[0]!;
+  const emails = profile.contact.emails.length ? profile.contact.emails : EMPTY_PROFILE.contact.emails;
+  const phones = profile.contact.phones.length ? profile.contact.phones : EMPTY_PROFILE.contact.phones;
+  const addresses = profile.addresses.length ? profile.addresses : EMPTY_PROFILE.addresses;
 
   const updateIdentity = (key: keyof Profile["identity"], value: string) => {
     setProfile((current) => ({
@@ -374,30 +403,30 @@ function ProfileFields({ profile, setProfile }: {
     }));
   };
 
-  const updateEmail = (value: string) => {
+  const updateEmail = (index: number, value: string) => {
     setProfile((current) => ({
       ...current,
       contact: {
         ...current.contact,
-        emails: [{ ...email, value }, ...current.contact.emails.slice(1)]
+        emails: patchEntry(current.contact.emails, index, emails[index]!, { value })
       }
     }));
   };
 
-  const updatePhone = (patch: Partial<typeof phone>) => {
+  const updatePhone = (index: number, patch: Partial<typeof phones[number]>) => {
     setProfile((current) => ({
       ...current,
       contact: {
         ...current.contact,
-        phones: [{ ...phone, ...patch }, ...current.contact.phones.slice(1)]
+        phones: patchEntry(current.contact.phones, index, phones[index]!, patch)
       }
     }));
   };
 
-  const updateAddress = (patch: Partial<typeof address>) => {
+  const updateAddress = (index: number, patch: Partial<typeof addresses[number]>) => {
     setProfile((current) => ({
       ...current,
-      addresses: [{ ...address, ...patch }, ...current.addresses.slice(1)]
+      addresses: patchEntry(current.addresses, index, addresses[index]!, patch)
     }));
   };
 
@@ -421,7 +450,7 @@ function ProfileFields({ profile, setProfile }: {
   return (
     <>
       <section>
-        <h2>Identity</h2>
+        <h2>Name and contact</h2>
         <div class="grid">
           <label>
             Given name
@@ -431,6 +460,30 @@ function ProfileFields({ profile, setProfile }: {
             Family name
             <input value={profile.identity.familyName} onInput={(event) => updateIdentity("familyName", event.currentTarget.value)} />
           </label>
+          {emails.map((email, index) => (
+            <label key={index}>
+              Email{entryLabel(email.label, index, emails.length)}
+              <input type="email" value={email.value} onInput={(event) => updateEmail(index, event.currentTarget.value)} />
+            </label>
+          ))}
+        </div>
+        {phones.map((phone, index) => (
+          <div class="grid" key={index}>
+            <label>
+              Phone country code{entryLabel(phone.label, index, phones.length)}
+              <input type="tel" placeholder="+351" value={phone.countryCode} onInput={(event) => updatePhone(index, { countryCode: event.currentTarget.value })} />
+            </label>
+            <label>
+              Phone number{entryLabel(phone.label, index, phones.length)}
+              <input type="tel" value={phone.number} onInput={(event) => updatePhone(index, { number: event.currentTarget.value })} />
+            </label>
+          </div>
+        ))}
+      </section>
+
+      <details open={expanded.personal}>
+        <summary>More personal details</summary>
+        <div class="grid">
           <label>
             Middle name
             <input value={profile.identity.middleName ?? ""} onInput={(event) => updateIdentity("middleName", event.currentTarget.value)} />
@@ -452,62 +505,46 @@ function ProfileFields({ profile, setProfile }: {
             <input value={profile.identity.nationality ?? ""} onInput={(event) => updateIdentity("nationality", event.currentTarget.value.toUpperCase())} />
           </label>
         </div>
-      </section>
+      </details>
 
-      <section>
-        <h2>Contact</h2>
-        <div class="grid">
-          <label>
-            Email
-            <input type="email" value={email.value} onInput={(event) => updateEmail(event.currentTarget.value)} />
-          </label>
-          <label>
-            Phone country code
-            <input placeholder="+351" value={phone.countryCode} onInput={(event) => updatePhone({ countryCode: event.currentTarget.value })} />
-          </label>
-          <label>
-            Phone number
-            <input type="tel" value={phone.number} onInput={(event) => updatePhone({ number: event.currentTarget.value })} />
-          </label>
-        </div>
-      </section>
+      {addresses.map((address, index) => (
+        <details key={index} open={expanded.addresses[index] ?? false}>
+          <summary>Address{entryLabel(address.label, index, addresses.length)}</summary>
+          <div class="grid">
+            <label>
+              Street
+              <input value={address.street} onInput={(event) => updateAddress(index, { street: event.currentTarget.value })} />
+            </label>
+            <label>
+              Street number
+              <input value={address.streetNumber ?? ""} onInput={(event) => updateAddress(index, { streetNumber: event.currentTarget.value })} />
+            </label>
+            <label>
+              Line 2
+              <input value={address.line2 ?? ""} onInput={(event) => updateAddress(index, { line2: event.currentTarget.value })} />
+            </label>
+            <label>
+              City
+              <input value={address.city} onInput={(event) => updateAddress(index, { city: event.currentTarget.value })} />
+            </label>
+            <label>
+              Region
+              <input value={address.region ?? ""} onInput={(event) => updateAddress(index, { region: event.currentTarget.value })} />
+            </label>
+            <label>
+              Postal code
+              <input value={address.postalCode} onInput={(event) => updateAddress(index, { postalCode: event.currentTarget.value })} />
+            </label>
+            <label>
+              Country name or code
+              <input placeholder="Portugal or PT" value={address.country} onInput={(event) => updateAddress(index, { country: event.currentTarget.value })} />
+            </label>
+          </div>
+        </details>
+      ))}
 
-      <section>
-        <h2>Address</h2>
-        <div class="grid">
-          <label>
-            Street
-            <input value={address.street} onInput={(event) => updateAddress({ street: event.currentTarget.value })} />
-          </label>
-          <label>
-            Street number
-            <input value={address.streetNumber ?? ""} onInput={(event) => updateAddress({ streetNumber: event.currentTarget.value })} />
-          </label>
-          <label>
-            Line 2
-            <input value={address.line2 ?? ""} onInput={(event) => updateAddress({ line2: event.currentTarget.value })} />
-          </label>
-          <label>
-            City
-            <input value={address.city} onInput={(event) => updateAddress({ city: event.currentTarget.value })} />
-          </label>
-          <label>
-            Region
-            <input value={address.region ?? ""} onInput={(event) => updateAddress({ region: event.currentTarget.value })} />
-          </label>
-          <label>
-            Postal code
-            <input value={address.postalCode} onInput={(event) => updateAddress({ postalCode: event.currentTarget.value })} />
-          </label>
-          <label>
-            Country (two-letter code)
-            <input maxLength={2} pattern="[A-Za-z]{2}" placeholder="PT" value={address.country} onInput={(event) => updateAddress({ country: event.currentTarget.value.toUpperCase() })} />
-          </label>
-        </div>
-      </section>
-
-      <section>
-        <h2>Documents</h2>
+      <details open={expanded.documents}>
+        <summary>Documents</summary>
         <div class="grid">
           <label>
             Passport number
@@ -534,10 +571,10 @@ function ProfileFields({ profile, setProfile }: {
             <input value={profile.documents?.taxId ?? ""} onInput={(event) => updateDocuments("taxId", event.currentTarget.value)} />
           </label>
         </div>
-      </section>
+      </details>
 
-      <section>
-        <h2>Work</h2>
+      <details open={expanded.work}>
+        <summary>Work</summary>
         <div class="grid">
           <label>
             Company
@@ -552,7 +589,7 @@ function ProfileFields({ profile, setProfile }: {
             <input type="url" value={profile.work?.website ?? ""} onInput={(event) => updateWork("website", event.currentTarget.value)} />
           </label>
         </div>
-      </section>
+      </details>
     </>
   );
 }

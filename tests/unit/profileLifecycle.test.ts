@@ -178,15 +178,15 @@ describe("profile lifecycle", () => {
   });
 });
 
-function field(label: string) {
-  const match = [...document.querySelectorAll("label")].find((el) => el.textContent?.trim() === label);
+function field(label: string, scope: ParentNode = document) {
+  const match = [...scope.querySelectorAll("label")].find((el) => el.textContent?.trim() === label);
   if (!match?.control) throw new Error(`Missing field ${label}`);
   return match.control as HTMLInputElement;
 }
 
-function enter(label: string, value: string) {
+function enter(label: string, value: string, scope: ParentNode = document) {
   act(() => {
-    const input = field(label);
+    const input = field(label, scope);
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -215,6 +215,53 @@ async function submit() {
 }
 
 describe("profile editor", () => {
+  it("keeps first use short and reveals invalid custom fields for keyboard correction", async () => {
+    await openEditor();
+    expect(field("Given name").closest("details")).toBeNull();
+    expect(field("Email").closest("details")).toBeNull();
+    expect(field("Passport number").closest("details")?.open).toBe(false);
+    const address = field("City").closest("details")!;
+    expect(address.open).toBe(false);
+    address.open = true;
+    enter("City", "Lisbon");
+    enter("City", "");
+    expect(address.open).toBe(true);
+    const custom = field("Custom fields (JSON)").closest("details")!;
+    custom.open = true;
+    enter("Custom fields (JSON)", "invalid JSON");
+    custom.open = false;
+    await submit();
+    expect(custom.open).toBe(true);
+    expect(document.activeElement).toBe(field("Custom fields (JSON)"));
+    expect(local.set).not.toHaveBeenCalled();
+  });
+
+  it("lets people inspect and correct every imported contact and address before saving", async () => {
+    await openEditor();
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "other", value: "second@example.com" });
+    profile.contact.phones.push({ label: "other", countryCode: "+1", number: "2025550197" });
+    profile.addresses.push({ ...profile.addresses[0]!, label: "other", city: "Other", country: "United States" });
+    await importProfile(profile);
+    expect(field("Passport number").closest("details")?.open).toBe(true);
+    expect(field("Email 2 (other)").value).toBe("second@example.com");
+    expect(field("Phone number 2 (other)").value).toBe("2025550197");
+    const address = [...document.querySelectorAll("details")].find((el) =>
+      el.querySelector("summary")?.textContent === "Address 2 (other)"
+    );
+    expect(address?.open).toBe(true);
+    expect(field("City", address).value).toBe("Other");
+    enter("Email 2 (other)", "updated@example.com");
+    enter("Phone number 2 (other)", "2025550198");
+    enter("City", "Updated City", address);
+    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    await submit();
+    profile.contact.emails[1]!.value = "updated@example.com";
+    profile.contact.phones[1]!.number = "2025550198";
+    profile.addresses[1]!.city = "Updated City";
+    expect(await getProfile()).toEqual(profile);
+  });
+
   it("shows the reason a deletion stopped and keeps the stale draft available", async () => {
     await saveProfile(QA_PROFILE);
     await openEditor();
@@ -235,8 +282,8 @@ describe("profile editor", () => {
     profile.addresses.push({ ...profile.addresses[0]!, label: "extra", city: "Other" });
     await importProfile(profile);
     expect(field("Given name").value).toBe("Avery");
-    enter("Email", "new@example.com");
-    enter("Phone number", "2025550197");
+    enter("Email 1 (primary)", "new@example.com");
+    enter("Phone number 1 (mobile)", "2025550197");
     enter("City", "New City");
     await submit();
     profile.contact.emails[0]!.value = "new@example.com";
