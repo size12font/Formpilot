@@ -137,96 +137,31 @@ function genericAddressContext(field: FieldDescriptor): boolean {
     !has(visibleContext, /\b(city|locality|town|postal|postcode|zip|state|province|region|country)\b/);
 }
 
-function looksLikeCityGuess(field: FieldDescriptor): boolean {
-  return has(fieldText(field), /\b(city|locality|town|address-level2|stadt|citta)\b/);
-}
-
-function looksLikeStreetField(field: FieldDescriptor): boolean {
-  return has(fieldText(field), /\b(street|street-address|address line 1|adresse|strasse|via)\b/);
-}
-
 function refineAddressCandidates(
   fields: FieldDescriptor[],
   candidates: MappingCandidate[],
   keys: string[]
 ): MappingCandidate[] {
   const next = [...candidates];
-  let index = 0;
+  const city = /\b(city|locality|town|stadt|citta)\b/;
+  let inAddress = false;
+  for (let i = 0; i + 1 < fields.length; i++) {
+    const field = fields[i]!;
+    const first = candidates[i]!;
+    const second = candidates[i + 1]!;
+    const atStart = !inAddress;
+    inAddress = isAddressCandidate(first) || genericAddressContext(field);
+    // Some generic two-part address blocks mislabel a street number as a
+    // locality. Never replace a city confirmed by a separate field cue.
+    if (!atStart || !genericAddressContext(field) || !first.profileKey.endsWith(".city") ||
+        !city.test(fieldText(field)) || city.test(normalizedText(field.name, field.domId, field.placeholder)) ||
+        field.options || !/\b(street|address line 1|adresse|strasse|via)\b/.test(fieldText(fields[i + 1]!))) continue;
 
-  while (index < fields.length) {
-    const current = next[index];
-    const field = fields[index];
-    if (!field || (!current && !genericAddressContext(field))) {
-      index += 1;
-      continue;
-    }
-    if (current && !isAddressCandidate(current) && !genericAddressContext(field)) {
-      index += 1;
-      continue;
-    }
-
-    const start = index;
-    while (index < fields.length) {
-      const runField = fields[index];
-      const runCandidate = next[index];
-      if (!runField || (!runCandidate && !genericAddressContext(runField))) break;
-      if (runCandidate && !isAddressCandidate(runCandidate) && !genericAddressContext(runField)) {
-        break;
-      }
-      index += 1;
-    }
-
-    const run: Array<{
-      field: FieldDescriptor;
-      candidate: MappingCandidate;
-      candidateIndex: number;
-    }> = [];
-    for (let runIndex = start; runIndex < index; runIndex += 1) {
-      const runField = fields[runIndex];
-      const runCandidate = next[runIndex];
-      if (runField && runCandidate) {
-        run.push({ field: runField, candidate: runCandidate, candidateIndex: runIndex });
-      }
-    }
-
-    const firstRunItem = run[0];
-    const secondRunItem = run[1];
-    if (!firstRunItem || !secondRunItem || !genericAddressContext(firstRunItem.field)) continue;
-    if (!firstRunItem.candidate.profileKey.endsWith(".city") ||
-        !secondRunItem.candidate.profileKey.endsWith(".street") ||
-        !looksLikeCityGuess(firstRunItem.field) || !looksLikeStreetField(secondRunItem.field)) {
-      continue;
-    }
-
-    const addressIndex = profileIndex(firstRunItem.candidate.profileKey, "addresses") ?? 0;
-    const streetNumberKey = keyForIndexedField(keys, "addresses", addressIndex, "streetNumber");
-    const streetKey = keyForIndexedField(keys, "addresses", addressIndex, "street");
-    if (!streetKey) continue;
-
-    const first = firstRunItem;
-    next[first.candidateIndex] = streetNumberKey
-      ? {
-          ...first.candidate,
-          profileKey: streetNumberKey,
-          transform: "none",
-          confidence: Math.max(first.candidate.confidence, 0.9)
-        }
-      : {
-          ...first.candidate,
-          profileKey: "SKIP",
-          transform: "none",
-          confidence: 0
-        };
-
-    const second = secondRunItem;
-    next[second.candidateIndex] = {
-      ...second.candidate,
-      profileKey: streetKey,
-      transform: "none",
-      confidence: Math.max(second.candidate.confidence, 0.9)
-    };
+    const addressIndex = profileIndex(first.profileKey, "addresses");
+    if (addressIndex === null || second.profileKey !== `addresses[${addressIndex}].street`) continue;
+    const number = keyForIndexedField(keys, "addresses", addressIndex, "streetNumber");
+    next[i] = { ...first, profileKey: number ?? "SKIP", transform: "none", confidence: number ? 0.9 : 0 };
   }
-
   return next;
 }
 
@@ -433,12 +368,12 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
   } else if (has(text, /\b(street number|house number|building number|hausnummer)\b/)) {
     key = "addresses[0].streetNumber";
     confidence = 0.93;
-  } else if (has(text, /\b(street|address line 1|adresse|strasse|via)\b/)) {
-    key = "addresses[0].street";
-    confidence = 0.88;
   } else if (has(text, /\b(address line 2|apt|apartment|suite|unit)\b/)) {
     key = "addresses[0].line2";
     confidence = 0.8;
+  } else if (has(text, /\b(street|address line 1|adresse|strasse|via)\b/)) {
+    key = "addresses[0].street";
+    confidence = 0.88;
   } else if (has(text, /\b(city|town|locality|ort|stadt|citta)\b/)) {
     key = "addresses[0].city";
     confidence = 0.88;

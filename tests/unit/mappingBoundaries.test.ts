@@ -104,6 +104,15 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.value)).toEqual(["Testville", "123 Example Street"]);
   });
 
+  it("keeps city identifiers and address line 2 ahead of a generic address hint", async () => {
+    const result = await entries([
+      { name: "shippingCity", label: "City", autocomplete: "address-level2", nearbyText: "Address" },
+      { label: "Street", autocomplete: "street-address", nearbyText: "Address" },
+      { label: "Street address line 2", autocomplete: "address-line2" }
+    ]);
+    expect(result.map((entry) => entry.value)).toEqual(["Testville", "123 Example Street", "Unit QA"]);
+  });
+
   it("uses the complete national number after a country calling code", async () => {
     const result = await entries([
       { type: "tel", autocomplete: "section-contact tel-country-code", label: "Country code" },
