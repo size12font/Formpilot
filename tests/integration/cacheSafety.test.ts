@@ -76,9 +76,9 @@ describe("cache v2", () => {
   });
 
   it("does not recreate deleted matches before the session cleanup event arrives", async () => {
-    vi.mocked(chrome.storage.session.get).mockResolvedValueOnce({
+    vi.mocked(chrome.storage.session.get).mockImplementationOnce(async () => ({
       "activeRequest:stale": { version: 1, expiresAt: Date.now() + 60_000 }
-    });
+    }));
     await expect(saveVerifiedMappings("signature", [field], [entry], [
       { fieldId: "email", status: "ok", expected: entry.value, actual: entry.value }
     ], "stale")).rejects.toThrow("Preview expired");
