@@ -85,7 +85,8 @@ function Overlay(props: OverlayProps) {
   const [selectedFormKey, setSelectedFormKey] = useState(
     props.plan.selectedFormKey ?? forms[0]?.key
   );
-  const embeddedOrigin = forms.find((form) => form.key === selectedFormKey)?.embeddedOrigin;
+  const selectedForm = forms.find((form) => form.key === selectedFormKey);
+  const embeddedOrigin = selectedForm?.embeddedOrigin;
   const visibleRows = rows.filter((row) => !selectedFormKey || row.formKey === selectedFormKey);
   const selected = visibleRows.filter((row) => row.enabled && row.status === "ready");
   const invalid = selected.some((row) => editError(row));
@@ -104,7 +105,7 @@ function Overlay(props: OverlayProps) {
   };
   const corrections = visibleRows.filter((row) => row.edited && row.status === "ready");
   const refreshed = visibleRows.some((row) => row.newOnStep !== undefined);
-  const canReview = refreshed || visibleRows.some((row) => row.result);
+  const canReview = selectedForm?.supportsStepReview && (refreshed || visibleRows.some((row) => row.result));
   const newFields = visibleRows.filter((row) => row.newOnStep).length;
 
   const reviewStep = async () => {

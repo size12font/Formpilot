@@ -278,7 +278,7 @@ test("respects explicit radio form ownership and preserves an unrelated checked 
 test("uses a different profile field once unless Save matches is chosen", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "plain/contact.html");
   await page.addInitScript(() => window.addEventListener("DOMContentLoaded", () => {
-    document.body.innerHTML = '<label>First name<input id="name"></label>';
+    document.body.innerHTML = '<form><label>First name<input id="name"></label></form>';
   }));
   await page.reload();
   const popup = await preview(page, extensionId, tabId);

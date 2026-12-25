@@ -215,6 +215,7 @@ export interface FillPlan {
     key: string;
     label: string;
     fieldCount: number;
+    supportsStepReview?: boolean | undefined;
     embeddedOrigin?: string | undefined;
   }> | undefined;
   selectedFormKey?: string | undefined;

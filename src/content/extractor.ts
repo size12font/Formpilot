@@ -333,7 +333,7 @@ function formRef(element: Element): FormRef {
   const root = domRootFor(element);
   const scope = domRootScope(root);
   const owner = formOwner(element);
-  if (!owner) return { key: `${scope}document`, kind: "document", instance: 0, label: document.title || "Page" };
+  if (!owner) return { key: `${scope}document`, kind: "document", label: document.title || "Page" };
   if (owner.matches("form")) return ownerRef(owner, "form", root.querySelectorAll("form"), scope);
   if (owner.matches("[role='form']")) return ownerRef(owner, "role-form", root.querySelectorAll("[role='form']"), scope);
   if (owner.matches("fieldset")) return ownerRef(owner, "fieldset", root.querySelectorAll("fieldset"), scope);

@@ -195,6 +195,8 @@ describe("frame coordinator", () => {
     }));
     // No confirmed top document means no safe path to any child.
     expect(await extractAllFrames(7, "bad-response")).toEqual([]);
+    expect(send).toHaveBeenCalledWith(7, { kind: "DISMISS_PREVIEW", requestId: "bad-response" },
+      { documentId: "child-document" });
   });
 
   it("retries a late-loading document before classifying it empty", async () => {

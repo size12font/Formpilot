@@ -1,4 +1,5 @@
 import {
+  dismissDocuments,
   embeddedDocumentVisible,
   extractAllFrames,
   forgetTab,
@@ -57,9 +58,7 @@ async function dismissFrames(request: ActiveFillRequest): Promise<void> {
   for (const field of request.fields) {
     if (field.ref) documents.add(field.ref.documentId);
   }
-  await Promise.allSettled([...documents].map((id) =>
-    sendToDocument(request.tabId, id, { kind: "DISMISS_PREVIEW", requestId: request.requestId })
-  ));
+  await dismissDocuments(request.tabId, request.requestId, [...documents]);
 }
 
 async function aggregatePlan(
@@ -125,6 +124,7 @@ async function handleFillRequest(
   if (review && pending.has(tabId)) return unavailable("A new preview is already opening.");
   const id = crypto.randomUUID();
   pending.set(tabId, id);
+  let scanned: string[] = [];
   try {
     if (!review) await dismissRequests(tabId);
     const profile = await getProfile();
@@ -133,6 +133,7 @@ async function handleFillRequest(
     }
     if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
     const extractions = await extractAllFrames(tabId, id, () => pending.get(tabId) === id);
+    scanned = extractions.map((extraction) => extraction.frame.documentId);
     if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
     const top = extractions.find((extraction) => extraction.frame.isTop);
     if (!top) return unavailable("Open a web page with a form and try again.");
@@ -181,14 +182,15 @@ async function handleFillRequest(
         profileFields: flattenProfile(profile).map(({ key, label }) => ({ key, label }))
       });
       if (!response?.ok || pending.get(tabId) !== id) throw new Error("Preview unavailable");
+      scanned = []; // The visible preview now owns these references.
     } catch {
       await removeActiveRequest(id);
-      await dismissFrames(request);
       return unavailable("Could not open the preview. Reload the page and try again.");
     }
     return requestFillResponse(true, "Preview ready.", plan.entries.length, id, planDiagnostics(extractions, plan));
   } finally {
     if (pending.get(tabId) === id) pending.delete(tabId);
+    if (scanned.length) void dismissDocuments(tabId, id, scanned);
   }
 }
 
@@ -373,7 +375,9 @@ async function handlePreviewMessage(
   }
   switch (message.kind) {
     case "REVIEW_STEP":
-      if (popup || !sender.tab || !request.plan.forms?.some((form) => form.key === message.formKey)) return null;
+      if (popup || !sender.tab || !request.plan.forms?.some((form) =>
+        form.key === message.formKey && form.supportsStepReview
+      )) return null;
       return handleFillRequest(sender.tab, undefined, { previous: request, formKey: message.formKey });
     case "EXECUTE_REQUEST":
       return executeRequest(request, message.selections);

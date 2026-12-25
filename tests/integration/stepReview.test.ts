@@ -51,8 +51,19 @@ it("moves a changed question first, re-matches a reused input and excludes other
 it("ignores a change in adjacent text when the actual question stays the same", async () => {
   const previous = await scan();
   previous.fields.forEach((field) => { field.nearbyText = "Earlier note"; });
+  const form = document.querySelector("form")!;
+  form.setAttribute("aria-label", "Your delivery");
+  form.insertAdjacentHTML("afterbegin", "<h2>Step 2</h2>");
   const next = await refresh(previous);
   expect(next?.entries.map((entry) => entry.newOnStep)).toEqual([false, false]);
+});
+
+it("does not assume all unowned fields in a document are the same form", async () => {
+  document.body.innerHTML = "<label>Email<input type=email></label>";
+  const previous = await scan();
+  document.body.innerHTML = "<label>Phone<input type=tel></label>";
+  const current = await scan();
+  expect(planForStep({ previous, formKey: "document" }, current.fields, current.plan)).toBeNull();
 });
 
 it("requires a new preview if another form takes the same ID and position", async () => {

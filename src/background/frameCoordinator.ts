@@ -224,7 +224,15 @@ export async function extractAllFrames(
   );
   const extractions = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const visible = visibleDocuments(extractions);
+  // Unavailable and hidden frames have no active request to close later.
+  void dismissDocuments(tabId, requestId, frames.map((frame) => frame.documentId).filter((id) => !visible.has(id)));
   return extractions.filter(({ frame }) => visible.has(frame.documentId));
+}
+
+export async function dismissDocuments(tabId: number, requestId: string, documents: string[]): Promise<void> {
+  await Promise.allSettled(documents.map((id) =>
+    sendToDocument(tabId, id, { kind: "DISMISS_PREVIEW", requestId })
+  ));
 }
 
 export async function sendToDocument<T>(

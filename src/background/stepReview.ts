@@ -7,9 +7,9 @@ export interface StepReview {
 }
 
 function question(field: FieldDescriptor): string {
-  // Neighbouring help text can change when a conditional section opens.
-  // An inferred label is already part of the key, including its provenance.
-  return fieldKey({ ...field, nearbyText: "" });
+  // A changed step heading or nearby instruction must not recheck a skipped
+  // field. The question's own label and its provenance still matter.
+  return fieldKey({ ...field, nearbyText: "", sectionHeading: null, form: undefined });
 }
 
 export function planForStep(
@@ -22,10 +22,10 @@ export function planForStep(
   const form = plan.forms?.find((candidate) => candidate.key === formKey);
   const before = previous.fields.filter((field) => field.formKey === formKey);
   const instance = before[0]?.form?.instance;
-  if (!form || instance === undefined || !fields.length ||
+  if (!form?.supportsStepReview || instance === undefined || !fields.length ||
       fields.some((field) => field.formKey !== formKey || field.form?.instance !== instance)) return null;
   const seen = new Set(before.map(question));
-  const added = new Set(fields.filter((field) => field.formKey === formKey && !seen.has(question(field)))
+  const added = new Set(fields.filter((field) => !seen.has(question(field)))
     .map((field) => field.id));
   const entries = plan.entries.filter((row) => row.formKey === formKey)
     .map((row) => ({ ...row, newOnStep: added.has(row.fieldId) }))

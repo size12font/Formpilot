@@ -608,6 +608,7 @@ export async function createFillPlan(options: {
       return [key, {
         key,
         label: field.form?.label ?? key,
+        supportsStepReview: field.form?.instance !== undefined,
         fieldCount: options.fields.filter((candidate) => (candidate.formKey ?? "document") === key).length
       }] as const;
     })).values()],

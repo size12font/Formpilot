@@ -136,7 +136,8 @@ export const FillPlanSchema = z.object({
   visionUsed: z.boolean(),
   entries: z.array(FillPlanEntrySchema),
   forms: z.array(z.object({
-    key: z.string(), label: z.string(), fieldCount: z.number(), embeddedOrigin: z.string().optional()
+    key: z.string(), label: z.string(), fieldCount: z.number(),
+    supportsStepReview: z.boolean().optional(), embeddedOrigin: z.string().optional()
   })).optional(),
   selectedFormKey: z.string().optional()
 });
