@@ -1,7 +1,7 @@
 # 15 FormPilot experiments, in priority order
 
-Start with the gap after a successful website demo.
-Someone who wants the extension can undo the example or try again, but the demo gives them no route to a working installation.
+The first idea is implemented locally and ready for a usability study.
+The demo now leads to installation instructions, but we have no evidence yet that more people can install FormPilot.
 For existing users, test a second-step preview next.
 
 ## How to read the ranking
@@ -13,29 +13,41 @@ Effort covers design, implementation and fixture tests for one engineer.
 
 Use synthetic tasks in consented usability studies or counters people can inspect locally.
 Keep values, labels, page addresses and screenshots out of measurement.
-Compare against the current Wave 2 build and count a fill only when the verifier confirms the retained value.
+Compare one change at a time against the build without it.
+For the extension, count a fill only when the verifier confirms the retained value.
+Record wrong answers separately, since a site can keep the wrong answer.
 Stop any experiment that writes to a protected field, loses an edit or submits a form.
+
+| Priority | Why this comes first | What would change the order |
+| --- | --- | --- |
+| 1 | Every demo finisher can use the guide without granting access to a page. | If command-line setup blocks most people, improve distribution before tuning the link. |
+| 2 | A wizard requires another preview even when the first fill goes perfectly. | Move it down if people already find the shortcut and finish the next step unaided. |
+| 3 | A saved mistake can affect every return visit. | Move it down if host isolation and import cleanup resolve most reported mistakes. |
+| 4 | Clear evidence could help reviewers spot a wrong suggestion. | Move it up if reviewers approve plausible mistakes more often than they get stuck on a wizard. |
+| 5 | Shorter setup could help first-time users, but requires a new page-to-editor data flow. | Move it up only if people still abandon the compact editor before saving one detail. |
 
 ## First five experiments
 
 ### 1. Take demo users to the installation guide
 
-- **Problem.** A visitor who finishes the demo has no direct route to installing FormPilot.
+- **Problem.** The original demo stopped at Undo, leaving visitors to find the source and instructions themselves.
 - **Idea.** After the first successful demo fill, show “Try the Chrome preview” alongside Undo.
   Open a short installation guide with the source build commands, Chrome requirements and the exact folder to load.
 - **Expected impact.** More people who finish the demo should reach a working installation.
 - **Effort.** 1 to 2 days.
-- **Measure.** Compare the share of demo finishers who open the unpacked extension unaided within ten minutes.
+- **Measure.** Randomly assign desktop participants to the original demo or the version with the guide.
+  Divide unaided installations within ten minutes by everyone who finished a demo fill in that group, including people who never opened the guide.
 - **Critique.** A click on installation instructions can hide failure at the command line.
-  Test this first because the demo currently has no installation path and a useful change takes only a day or two.
+  Record where each participant stops, from finding the source through opening the extension.
 
-#### Implementation sketch
+#### Implementation sketch and local result
 
-In `website/main.js`, add a link beside `Undo fill` only when `filledValues.size` is positive.
-Keep the link outside the demo form so it cannot submit anything.
-Point it at a small installation section in `website/index.html` that lists Chrome 138+, Node 22+, pnpm 10+, the source repository, `pnpm install --frozen-lockfile`, `pnpm build` and **Load unpacked** for `dist/chrome-mv3`.
-Test the link with a keyboard, at 320 pixels wide, after Undo and after switching demo forms.
-Aim for a 20 percentage point increase in unaided installations within ten minutes.
+In [the demo](website/main.js), a successful fill reveals **Try the Chrome preview** beside **Undo fill**.
+The link sits outside the form and targets the focusable `#install` summary in [the FAQ](website/index.html).
+The guide lists the required software, source, build commands, unpacked folder, site access and first profile step.
+The [browser tests](tests/browser/website.spec.ts) check the keyboard path, narrow screens, direct links, reopening, Undo and cancelled runs.
+No tracking was added.
+Aim for a 20 percentage point increase in unaided installations within ten minutes, with no increase in people loading the wrong folder.
 
 ### 2. Show what changed on the next step
 
@@ -53,11 +65,14 @@ Aim for a 20 percentage point increase in unaided installations within ten minut
 #### Implementation sketch
 
 Add **Review this step** beside the verified result in `Overlay.tsx`.
-Ask the worker to check the originating tab and document, retire the old request and run `extractAllFrames` with a new request ID.
-Compare local fingerprints in memory to mark new rows.
+Offer it only after verification, when no choice is being saved.
+Send the old request ID to the worker, which can check the sending tab and top document against the active request.
+Retire that request and run `extractAllFrames` with a new ID.
+Compare field keys in memory within the same form and frame, including label provenance and question text.
 Always rebuild the proposed values, preserve existing page entries and require another Fill click.
 If the page changes again or the profile locks, drop the comparison and explain why a fresh preview is needed.
 Extend `fixtures/wizard/linear.html` with a conditional province field and a reused input.
+Compare two groups who both completed step one.
 Advance if more participants complete step two unaided and no test carries a selection to a different question.
 
 ### 3. Let people forget one form
@@ -76,7 +91,10 @@ Advance if more participants complete step two unaided and no test carries a sel
 In `signatureCache.ts`, expose whether a candidate came from a saved correction.
 Carry that flag through the message schema to an expandable control in the preview.
 On confirmation, send only the request ID and one field ID.
-Have the worker resolve the form from the active request and remove just its hashed field keys under the existing profile lock.
+Each cache entry covers a document and can contain several forms.
+Have the worker resolve the form from the active request, hash only its field keys and remove exactly those keys under the existing profile lock.
+Delete an empty entry and preserve all other entries.
+If the page or profile changes before confirmation, retire the request and make no deletion.
 Rebuild the suggestions and show what changed before any further writes.
 Test two forms in the same document and an embedded copy on another origin.
 Require the forgotten correction to disappear after reload and all other corrections to survive.
@@ -98,7 +116,9 @@ Add a small set of reason codes to `candidateForField` and `entryFromCandidate`,
 Pass the code through `FillPlanEntrySchema` and render a local sentence in a native disclosure beside the field.
 For example, “The visible label and the browser’s email hint agree.”
 Avoid storing the reason or requesting a second model response.
+For a remembered choice, say whether the user saved it or FormPilot reused a previously verified fill.
 Use fixtures with a swapped company label, a remembered choice and two conflicting hints.
+Include correct suggestions as controls and count false alarms as well as missed errors.
 Advance if more participants identify wrong matches and median review time rises by less than 10%.
 
 ### 5. Start with just the fields on this page
@@ -116,7 +136,8 @@ Advance if more participants identify wrong matches and median review time rises
 
 In the empty popup, offer **Set up for this form** alongside the full editor.
 After an explicit click, run local matching against a fixed list of common name and contact keys without a profile, screenshot or model.
-Pass only recognised key names to the extension editor, never page-supplied labels, documents or arbitrary custom fields.
+Pass only recognised key names to the extension editor, never page-supplied labels, document numbers or arbitrary custom fields.
+Keep the request in extension session storage, expire it on navigation or cancellation and keep the requested keys out of URLs.
 Ask the user to choose what to save, then check that the original document is still open and request a fresh preview.
 If it changed, leave the profile saved and ask the user to reopen the target form.
 Test a two-field signup, a password-only page and a tab that navigates during setup.
@@ -126,8 +147,8 @@ Advance only if the first verified fill is faster than with the current compact 
 
 ### 6. Explain page access with a working example
 
-- **Problem.** Broad host access can surprise someone expecting a local utility.
-- **Idea.** Add an installation step showing where the content script runs, what starts a scan, what the local model can see and when the website receives a value.
+- **Problem.** The new guide mentions site access, but someone expecting a local utility may still misunderstand the permission prompt.
+- **Idea.** Extend the guide to show where the content script runs, what starts a scan, what the local model can see and when the website receives a value.
   Let people expand a fictional embedded form to see its separate origin.
 - **Expected impact.** Fewer people should abandon installation because they misunderstand the permission prompt.
 - **Effort.** 2 days.
@@ -213,7 +234,8 @@ Advance only if the first verified fill is faster than with the current compact 
 - **Effort.** 3 to 5 days.
 - **Measure.** Compare successful custom-field creation without help and verified reuse on a fresh page load.
 - **Critique.** A convenient editor can encourage saving secrets in ordinary fields.
-  Limit the first version to user-defined labels, explain export visibility, and leave sensitive targets blocked.
+  Limit the first version to user-defined labels, explain export visibility and leave sensitive targets blocked.
+  Drop the shortcut if people use it to store passwords or one-time codes in a study.
 
 ### 14. Pair work and personal details
 
@@ -224,7 +246,8 @@ Advance only if the first verified fill is faster than with the current compact 
 - **Effort.** 5 to 8 days.
 - **Measure.** Alternate work and personal forms in a test session and count wrong-group values that survive review.
 - **Critique.** Groups introduce another place to manage personal data, and names such as “Work” can conceal a mixed group.
-  First measure how often people who have several imported contacts choose the wrong one.
+  Compare against the numbered contact choices and primary records now used in the preview.
+  First measure how often people with several imported contacts still choose the wrong one.
 
 ### 15. Show a local receipt for saved typing
 
