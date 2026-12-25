@@ -1,4 +1,4 @@
-import { nearestSectionHeading, nearestText, prepareTextIndex, resolveLabel } from "./labels";
+import { elementText, nearestSectionHeading, nearestText, prepareTextIndex, resolveLabel } from "./labels";
 import { collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
 import type {
   ControlKind,
@@ -21,8 +21,11 @@ const CANDIDATE_SELECTOR = [
 ].join(",");
 
 function isPlaceholderOption(option: HTMLOptionElement): boolean {
-  if (!option.value.trim()) return true;
-  const text = option.text.trim().replace(/^[\s–—-]+|[\s.…:–—-]+$/g, "").trim();
+  return !option.value.trim() || isPlaceholderText(option.text);
+}
+
+function isPlaceholderText(value: string): boolean {
+  const text = value.trim().replace(/^[\s–—-]+|[\s.…:–—-]+$/g, "").trim();
   return !text || /^(?:please\s+)?(?:choose|select)(?:\s+(?:(?:a|an|your|the)\s+)?(?:option|country|state|region|one))?$/i.test(text);
 }
 
@@ -34,33 +37,35 @@ const DEFAULT_FRAME: FrameRef = {
   isTop: true
 };
 
-const ids = new WeakMap<Element, string>();
+const seenCandidates = new WeakSet<Element>();
 let idCounter = 0;
 export const elementByFieldId = new Map<string, Element>();
-const descriptorByFieldId = new Map<string, FieldDescriptor>();
+const snapshotByFieldId = new Map<string, { descriptor: FieldDescriptor; owner: Element | null }>();
 
-function cssEscape(value: string): string {
-  return globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
-}
-
-function localFieldId(element: Element): string {
-  const existing = ids.get(element);
-  if (existing) return existing;
-  idCounter += 1;
-  const next = `fp-${idCounter}`;
-  ids.set(element, next);
-  return next;
+function composedParent(element: Element): Element | null {
+  if (element.assignedSlot) return element.assignedSlot;
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
 }
 
 function safetySignals(element: Element): string[] {
   const signals: string[] = [];
-  const style = getComputedStyle(element);
   const rect = element.getBoundingClientRect();
-  if (element.closest("[hidden],[aria-hidden='true'],[inert]")) signals.push("hidden-ancestor");
-  if (style.visibility === "hidden" || style.display === "none") signals.push("hidden-style");
-  if (Number.parseFloat(style.opacity || "1") <= 0.01) signals.push("opacity-zero");
-  if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
-    signals.push("clipped");
+  // closest() stops at a shadow root and opacity isn't inherited. Check the
+  // rendered chain, including slots and shadow hosts, before every write.
+  for (let node: Element | null = element; node; node = composedParent(node)) {
+    if (node.matches("[hidden],[aria-hidden='true' i],[inert],[aria-disabled='true' i]")) {
+      return ["hidden-ancestor"];
+    }
+    const style = getComputedStyle(node);
+    if (["hidden", "collapse"].includes(style.visibility) || style.display === "none") {
+      return ["hidden-style"];
+    }
+    if (Number.parseFloat(style.opacity || "1") <= 0.01) return ["opacity-zero"];
+    if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
+      return ["clipped"];
+    }
   }
   // Rendered controls below the fold remain actionable. Negative document
   // coordinates and horizontally displaced controls can still be honeypots.
@@ -78,11 +83,20 @@ function isVisible(element: Element): boolean {
 }
 
 function isInteractable(element: Element): boolean {
+  if (element.matches(":disabled,[aria-readonly='true' i]")) return false;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-    return !element.disabled && !element.readOnly;
+    return !element.readOnly;
   }
-  if (element instanceof HTMLSelectElement) return !element.disabled;
-  return element.getAttribute("aria-disabled") !== "true";
+  return true;
+}
+
+function safeActivation(element: HTMLElement): boolean {
+  // A role never suppresses native submission, reset, or navigation.
+  const button = element.closest("button");
+  if (button?.form && button.type !== "button") return false;
+  if (element.closest("a[href],area[href],input:is([type='submit'],[type='reset'],[type='image'],[type='file'])")) return false;
+  const label = element.closest("label");
+  return !label || !label.control || label.control === element;
 }
 
 function controlKind(element: Element): ControlKind {
@@ -90,8 +104,8 @@ function controlKind(element: Element): ControlKind {
     if (element.type === "checkbox") return "checkbox";
     if (element.type === "radio") return "radio-group";
     if (element.type === "number") return "number";
-    if (element.type === "file") return "unsupported";
-    if (element.getAttribute("role") === "combobox") return "combobox";
+    if (["file", "hidden", "button", "image", "submit", "reset"].includes(element.type)) return "unsupported";
+    if (element.getAttribute("role") === "combobox") return safeActivation(element) ? "combobox" : "unsupported";
     return "text";
   }
   if (element instanceof HTMLTextAreaElement) return "textarea";
@@ -99,97 +113,125 @@ function controlKind(element: Element): ControlKind {
     return element.multiple ? "unsupported" : "native-select";
   }
   if (element.getAttribute("contenteditable") === "true") return "contenteditable";
+  if (element instanceof HTMLElement && !safeActivation(element)) return "unsupported";
   const role = element.getAttribute("role");
   if (role === "combobox") return "combobox";
   if (role === "listbox") return element.getAttribute("aria-multiselectable") === "true" ? "unsupported" : "listbox";
   if (role === "radiogroup") return "radio-group";
   if (role === "checkbox") return "checkbox";
-  if (role === "textbox") return "text";
   return "unsupported";
 }
 
-function readValue(element: Element): string | undefined {
+// Only presence matters to the mapper. Never send the contents of a prefilled
+// input (including credentials) to the background worker or its session cache.
+function hasValue(element: Element): boolean {
   if (element instanceof HTMLInputElement) {
-    if (element.type === "checkbox") return element.checked ? element.value || "true" : undefined;
-    if (element.type === "radio") {
-      const checked = radioGroupElements(element).find((radio) => radio.checked);
-      return checked?.value || undefined;
-    }
-    return element.value || undefined;
+    if (element.type === "checkbox") return element.checked;
+    if (element.type === "radio") return radioGroupElements(element).some((radio) => radio.checked);
+    if (element.value) return true;
   }
   if (element instanceof HTMLSelectElement) {
     const selected = element.selectedOptions[0];
-    return !selected || isPlaceholderOption(selected) ? undefined : element.value || undefined;
+    return Boolean(selected && !isPlaceholderOption(selected));
   }
-  if (element instanceof HTMLTextAreaElement) {
-    return element.value || undefined;
-  }
-  if (element.getAttribute("contenteditable") === "true") {
-    return element.textContent?.trim() || undefined;
-  }
-  if (element instanceof HTMLElement) {
-    const selected = element.querySelector<HTMLElement>("[aria-selected='true'],[aria-checked='true']");
-    return element.getAttribute("aria-valuetext") ?? selected?.textContent?.trim() ?? undefined;
-  }
-  return undefined;
+  if (element instanceof HTMLTextAreaElement) return Boolean(element.value);
+  if (element.getAttribute("contenteditable") === "true") return Boolean(element.textContent?.trim());
+  return Boolean(ariaSelection(element));
 }
 
-function radioGroupElements(element: HTMLInputElement): HTMLInputElement[] {
+export function radioGroupElements(element: HTMLInputElement): HTMLInputElement[] {
   if (!element.name) return [element];
-  const owner: ParentNode = element.form ?? domRootFor(element);
-  return Array.from(
-    owner.querySelectorAll<HTMLInputElement>(
-      `input[type="radio"][name="${cssEscape(element.name)}"]`
-    )
-  );
+  // A form-associated radio may live outside its form, and an unowned radio
+  // must not join a named group inside a form.
+  return Array.from(domRootFor(element).querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+    .filter((radio) => radio.name === element.name && radio.form === element.form);
 }
 
-function optionsFor(element: Element): Array<{ value: string; text: string }> | undefined {
-  if (element instanceof HTMLSelectElement) {
-    return Array.from(element.options).filter((option) =>
-      !option.disabled && !option.closest("optgroup[disabled]") && !isPlaceholderOption(option)
-    ).map((option) => ({
-      value: option.value,
-      text: option.text.trim()
+export function nativeOptions(element: HTMLSelectElement) {
+  return Array.from(element.options).filter((option) =>
+    !option.disabled && !option.closest("optgroup[disabled],[hidden]") && !isPlaceholderOption(option)
+  ).map((option) => ({ value: option.value, text: option.text.trim(), element: option }));
+}
+
+export function radioOptions(element: HTMLInputElement) {
+  return radioGroupElements(element)
+    .filter((radio) => isInteractable(radio) && isVisible(radio) && safeActivation(radio))
+    .map((radio) => ({
+      value: radio.value,
+      text: elementText(radio.labels?.[0] ?? null) || radio.value,
+      element: radio
     }));
-  }
-  if (element instanceof HTMLInputElement && element.type === "radio") {
-    const root = domRootFor(element);
-    return radioGroupElements(element).map((radio) => {
-      const label = radio.id
-        ? root.querySelector(`label[for="${cssEscape(radio.id)}"]`)?.textContent
-        : radio.closest("label")?.textContent;
-      return { value: radio.value, text: (label ?? radio.value).trim() };
-    });
-  }
-  if (element.getAttribute("role") === "radiogroup" || element.getAttribute("role") === "listbox") {
-    return Array.from(element.querySelectorAll<HTMLElement>("[role='radio'],[role='option']")).map(
-      (option) => ({
-        value: option.getAttribute("data-value") ?? option.getAttribute("aria-label") ?? option.textContent?.trim() ?? "",
-        text: option.textContent?.trim() ?? option.getAttribute("aria-label") ?? ""
-      })
-    );
+}
+
+function optionRoot(element: Element): Element | null {
+  if (element.getAttribute("role") !== "combobox") return element;
+  const ownerId = element.getAttribute("aria-controls") || element.getAttribute("aria-owns");
+  if (!ownerId) return element;
+  const owner = domRootFor(element).getElementById(ownerId);
+  return owner?.matches("[role='listbox']:not([aria-multiselectable='true'])") ? owner : null;
+}
+
+export function ariaSelection(element: Element): string | undefined {
+  const selected = optionRoot(element)?.querySelector("[aria-selected='true'],[aria-checked='true']");
+  const value = element.getAttribute("aria-valuetext") || element.getAttribute("data-value") ||
+    selected?.getAttribute("data-value") || selected?.textContent?.trim() ||
+    selected?.getAttribute("aria-label");
+  if (value) return value;
+  // A select-only combobox may render the current value as plain button text.
+  if (element.matches("[role='combobox']:not(input)") && !element.querySelector("[role='option']")) {
+    const text = element.textContent?.trim();
+    if (text && !isPlaceholderText(text) && text !== element.getAttribute("aria-label")) return text;
   }
   return undefined;
 }
 
-function formRef(element: Element): FormRef {
-  const root = domRootFor(element);
-  const scope = domRootScope(root);
+export function ariaOptions(element: HTMLElement) {
+  const owner = optionRoot(element);
+  if (!owner) return [];
+  const selector = element.matches("[role='radiogroup']") ? "[role='radio']" : "[role='option']";
+  return Array.from(owner.querySelectorAll<HTMLElement>(selector))
+    .filter((option) =>
+      option.closest("[role='radiogroup'],[role='listbox'],[role='combobox']") === owner &&
+      !option.matches("input,select,textarea") &&
+      isInteractable(option) && isVisible(option) && safeActivation(option)
+    )
+    .map((option) => ({
+      value: option.getAttribute("data-value") || option.getAttribute("aria-label") || option.textContent?.trim() || "",
+      text: option.textContent?.trim() || option.getAttribute("aria-label") || "",
+      element: option
+    }));
+}
+
+function optionsFor(element: Element): FieldDescriptor["options"] {
+  let options;
+  if (element instanceof HTMLSelectElement) options = nativeOptions(element);
+  else if (element instanceof HTMLInputElement && element.type === "radio") options = radioOptions(element);
+  else if (element instanceof HTMLElement && element.matches("[role='radiogroup'],[role='listbox']")) {
+    options = ariaOptions(element);
+  }
+  return options?.map(({ value, text }) => ({ value, text }));
+}
+
+function formOwner(element: Element): Element | null {
   const native =
     element instanceof HTMLInputElement ||
     element instanceof HTMLSelectElement ||
     element instanceof HTMLTextAreaElement
       ? element.form
       : element.closest("form");
-  if (native) return ownerRef(native, "form", root.querySelectorAll("form"), scope);
-  const roleForm = element.closest("[role='form']");
-  if (roleForm) return ownerRef(roleForm, "role-form", root.querySelectorAll("[role='form']"), scope);
-  const fieldset = element.closest("fieldset");
-  if (fieldset) return ownerRef(fieldset, "fieldset", root.querySelectorAll("fieldset"), scope);
-  const section = element.closest("section,main,article");
-  if (section) return ownerRef(section, "section", root.querySelectorAll("section,main,article"), scope);
-  return { key: `${scope}document`, kind: "document", label: document.title || "Page" };
+  return native ?? element.closest("[role='form']") ?? element.closest("fieldset") ??
+    element.closest("section,main,article");
+}
+
+function formRef(element: Element): FormRef {
+  const root = domRootFor(element);
+  const scope = domRootScope(root);
+  const owner = formOwner(element);
+  if (!owner) return { key: `${scope}document`, kind: "document", label: document.title || "Page" };
+  if (owner.matches("form")) return ownerRef(owner, "form", root.querySelectorAll("form"), scope);
+  if (owner.matches("[role='form']")) return ownerRef(owner, "role-form", root.querySelectorAll("[role='form']"), scope);
+  if (owner.matches("fieldset")) return ownerRef(owner, "fieldset", root.querySelectorAll("fieldset"), scope);
+  return ownerRef(owner, "section", root.querySelectorAll("section,main,article"), scope);
 }
 
 function ownerRef(
@@ -198,16 +240,20 @@ function ownerRef(
   owners: NodeListOf<Element>,
   scope: string
 ): FormRef {
-  const index = Array.from(owners).indexOf(owner);
-  const name = owner.getAttribute("name") || owner.id;
+  const siblings = Array.from(owners);
+  const index = siblings.indexOf(owner);
+  const name = owner.id || owner.getAttribute("name");
+  const duplicate = name && siblings.some((other) =>
+    other !== owner && (other.id || other.getAttribute("name")) === name
+  );
   const label =
     owner.getAttribute("aria-label") ||
     (owner.getAttribute("aria-labelledby")
-      ? domRootFor(owner).getElementById(owner.getAttribute("aria-labelledby")!)?.textContent?.trim()
+      ? elementText(domRootFor(owner).getElementById(owner.getAttribute("aria-labelledby")!))
       : undefined) ||
-    owner.querySelector("legend,h1,h2,h3")?.textContent?.trim();
+    elementText(owner.querySelector("legend,h1,h2,h3"));
   return {
-    key: `${scope}${kind}:${name || Math.max(index, 0)}`,
+    key: `${scope}${kind}:${name && !duplicate && !/^\d+$/.test(name) ? name : Math.max(index, 0)}`,
     kind,
     ...(label ? { label } : {})
   };
@@ -224,37 +270,51 @@ function candidateElements(): Element[] {
   return extractionRoots().flatMap((root) => Array.from(root.querySelectorAll(CANDIDATE_SELECTOR)));
 }
 
+function fieldType(element: Element): string | undefined {
+  return element instanceof HTMLInputElement ? element.type : element.getAttribute("type") || undefined;
+}
+
 function locatorMatches(element: Element, locator: FieldLocator): boolean {
-  if (element.tagName.toLowerCase() !== locator.tag) return false;
-  if (locator.domId && element.id !== locator.domId) return false;
-  if (locator.name && element.getAttribute("name") !== locator.name) return false;
-  if (locator.type && element.getAttribute("type") !== locator.type) return false;
-  return formRef(element).key === locator.formKey;
+  return element.tagName.toLowerCase() === locator.tag &&
+    (element.id || undefined) === locator.domId &&
+    (element.getAttribute("name") || undefined) === locator.name &&
+    fieldType(element) === locator.type &&
+    formRef(element).key === locator.formKey;
 }
 
 export function resolveFieldElement(fieldId: string): Element | null {
-  const descriptor = descriptorByFieldId.get(fieldId);
-  const cached = elementByFieldId.get(fieldId) ??
-    (descriptor?.ref ? elementByFieldId.get(descriptor.ref.localId) : undefined);
-  if (cached?.isConnected) return cached;
+  const snapshot = snapshotByFieldId.get(fieldId);
+  let element = elementByFieldId.get(fieldId);
+  const descriptor = snapshot?.descriptor;
   const locator = descriptor?.ref?.locator;
-  if (!locator) return cached?.isConnected ? cached : null;
-  const matches = candidateElements().filter((element) => locatorMatches(element, locator));
-  return matches[locator.occurrence] ?? matches[0] ?? null;
+  if (!snapshot || !descriptor || !locator) return element?.isConnected ? element : null;
+  if (element?.isConnected) {
+    if (!locatorMatches(element, locator)) return null;
+  } else {
+    // A replacement needs a stable key, the original form owner and a unique
+    // match. A sibling or inactive step from the scan is never a replacement.
+    if (!locator.domId && !locator.name) return null;
+    const matches = candidateElements().filter((candidate) => locatorMatches(candidate, locator));
+    element = matches[0];
+    if (!element || matches.length !== 1 || seenCandidates.has(element)) return null;
+  }
+  // A wizard can reuse the exact same DOM node for a different question.
+  if (
+    formOwner(element) !== snapshot.owner ||
+    controlKind(element) !== descriptor.controlKind ||
+    (element.getAttribute("autocomplete") || undefined) !== descriptor.autocomplete ||
+    (element.getAttribute("placeholder") || undefined) !== descriptor.placeholder ||
+    resolveLabel(element, domRootFor(element)) !== descriptor.label ||
+    nearestSectionHeading(element) !== descriptor.sectionHeading
+  ) return null;
+  return element;
 }
 
 export function descriptorForFieldId(fieldId: string): FieldDescriptor | null {
-  const descriptor = descriptorByFieldId.get(fieldId);
-  if (!descriptor) return null;
+  const descriptor = snapshotByFieldId.get(fieldId)?.descriptor;
   const element = resolveFieldElement(fieldId);
-  if (!element) return descriptor;
-  const value = readValue(element);
-  const { currentValue: _currentValue, safetySignals: _signals, ...base } = descriptor;
-  return {
-    ...base,
-    safetySignals: safetySignals(element),
-    ...(value ? { currentValue: value } : {})
-  };
+  if (!descriptor || !element || !isInteractable(element) || !isVisible(element)) return null;
+  return { ...descriptor, currentValue: hasValue(element) ? "prefilled" : undefined };
 }
 
 function descriptorFor(
@@ -268,10 +328,11 @@ function descriptorFor(
   const input = element instanceof HTMLInputElement ? element : null;
   const textarea = element instanceof HTMLTextAreaElement ? element : null;
   const select = element instanceof HTMLSelectElement ? element : null;
-  const localId = localFieldId(element);
+  // A fresh scan invalidates the previous preview, even on reused wizard nodes.
+  const localId = `fp-${++idCounter}`;
   const id = `${frame.documentId}:${localId}`;
   const rect = element.getBoundingClientRect();
-  const type = input?.type || element.getAttribute("type") || undefined;
+  const type = fieldType(element);
   const name = input?.name || select?.name || textarea?.name || element.getAttribute("name") || undefined;
   const locator: FieldLocator = {
     tag: element.tagName.toLowerCase(),
@@ -281,7 +342,6 @@ function descriptorFor(
     ...(name ? { name } : {}),
     ...(type ? { type } : {})
   };
-  const value = readValue(element);
   const options = optionsFor(element);
   const descriptor: FieldDescriptor = {
     id,
@@ -298,7 +358,7 @@ function descriptorFor(
     formKey: form.key,
     occurrence,
     controlKind: controlKind(element),
-    safetySignals: safetySignals(element),
+    safetySignals: ["visible"],
     tag: element.tagName.toLowerCase(),
     label: resolveLabel(element, root),
     nearbyText: nearestText(element).slice(0, 80),
@@ -323,30 +383,36 @@ function descriptorFor(
     ...(input?.required || select?.required || textarea?.required ? { required: true } : {}),
     ...(input?.pattern ? { pattern: input.pattern } : {}),
     ...(options ? { options } : {}),
-    ...(value ? { currentValue: value } : {})
+    ...(hasValue(element) ? { currentValue: "prefilled" } : {})
   };
   elementByFieldId.set(id, element);
   elementByFieldId.set(localId, element);
-  descriptorByFieldId.set(id, descriptor);
-  descriptorByFieldId.set(localId, descriptor);
+  const snapshot = { descriptor, owner: formOwner(element) };
+  snapshotByFieldId.set(id, snapshot);
+  snapshotByFieldId.set(localId, snapshot);
   return descriptor;
 }
 
 export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[] {
   const fields: FieldDescriptor[] = [];
   elementByFieldId.clear();
-  descriptorByFieldId.clear();
+  snapshotByFieldId.clear();
   const roots = extractionRoots();
   prepareTextIndex(roots);
   const seenRadioGroups = new Set<string>();
   const occurrences = new Map<string, number>();
 
   for (const root of roots) {
+    const ownedMenus = new Set(
+      Array.from(root.querySelectorAll("[role='combobox']"), optionRoot)
+    );
     root.querySelectorAll(CANDIDATE_SELECTOR).forEach((element) => {
+      seenCandidates.add(element);
+      if (element.matches("[role='listbox']") && ownedMenus.has(element)) return;
+      let groupKey: string | undefined;
       if (element instanceof HTMLInputElement && element.type === "radio" && element.name) {
-        const groupKey = `${formRef(element).key}:${element.name}`;
+        groupKey = `${element.form ? formRef(element).key : domRootScope(root)}:${element.name}`;
         if (seenRadioGroups.has(groupKey)) return;
-        seenRadioGroups.add(groupKey);
       }
       const form = formRef(element);
       const fingerprint = [
@@ -359,7 +425,10 @@ export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[
       const occurrence = occurrences.get(fingerprint) ?? 0;
       occurrences.set(fingerprint, occurrence + 1);
       const descriptor = descriptorFor(element, root, frame, occurrence);
-      if (descriptor) fields.push(descriptor);
+      if (descriptor) {
+        if (groupKey) seenRadioGroups.add(groupKey);
+        fields.push(descriptor);
+      }
     });
   }
   return fields;

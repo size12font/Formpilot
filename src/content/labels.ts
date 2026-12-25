@@ -9,9 +9,13 @@ function cssEscape(value: string): string {
   return value.replace(/["\\#.;:[\]()]/g, "\\$&");
 }
 
-function elementText(element: Element): string {
+// Editable contents must not become labels or context for nearby fields.
+const CONTROL_TEXT = "input,select,textarea,button,[contenteditable],[role='textbox'],[role='combobox'],[role='listbox']";
+
+export function elementText(element: Element | null): string {
+  if (!element || element.matches(CONTROL_TEXT)) return "";
   const clone = element.cloneNode(true) as Element;
-  clone.querySelectorAll("input,select,textarea,button").forEach((node) => node.remove());
+  clone.querySelectorAll(CONTROL_TEXT).forEach((node) => node.remove());
   return cleanText(clone.textContent);
 }
 
@@ -34,7 +38,7 @@ export function prepareTextIndex(roots: DomRoot[] = [document]): void {
     while (node) {
       const text = cleanText(node.textContent, 80);
       const parent = node.parentElement;
-      if (text && parent && parent.getClientRects().length > 0) {
+      if (text && parent && !parent.closest(CONTROL_TEXT) && parent.getClientRects().length > 0) {
         next.push({ text, parent, rect: parent.getBoundingClientRect(), root });
       }
       node = walker.nextNode();
@@ -46,32 +50,22 @@ export function prepareTextIndex(roots: DomRoot[] = [document]): void {
 function textByIds(ids: string, root: Document | ShadowRoot): string {
   const elements: Element[] = [];
   ids.split(/\s+/).forEach((id) => {
-    const local = root.getElementById(id);
-    const fallback = document.getElementById(id);
-    const element = local ?? fallback;
+    const element = root.getElementById(id);
     if (element) elements.push(element);
   });
-  return elements.map((element) => cleanText(element.textContent)).filter(Boolean).join(" ");
+  return elements.map(elementText).filter(Boolean).join(" ");
 }
 
 export function resolveLabel(element: Element, root: Document | ShadowRoot): string | null {
   const domId = element.getAttribute("id");
-  if (domId) {
-    const explicit = root.querySelector(`label[for="${cssEscape(domId)}"]`);
-    if (explicit) return elementText(explicit);
-  }
-
-  const wrapping = element.closest("label");
-  if (wrapping) return elementText(wrapping);
-
+  const explicit = domId ? root.querySelector(`label[for="${cssEscape(domId)}"]`) : null;
+  const native = elementText(explicit) || elementText(element.closest("label"));
   const labelledBy = element.getAttribute("aria-labelledby");
-  if (labelledBy) {
-    const text = cleanText(textByIds(labelledBy, root));
-    if (text) return text;
-  }
-
-  const ariaLabel = cleanText(element.getAttribute("aria-label"));
-  if (ariaLabel) return ariaLabel;
+  const referenced = labelledBy ? cleanText(textByIds(labelledBy, root)) : "";
+  const aria = cleanText(element.getAttribute("aria-label"));
+  // A visible label must not mask a conflicting accessible name, or vice versa.
+  const labels = [...new Set([native, referenced, aria].filter(Boolean))];
+  if (labels.length) return labels.join(" / ");
 
   const placeholder = cleanText(element.getAttribute("placeholder"));
   if (placeholder) return placeholder;
@@ -122,7 +116,7 @@ export function nearestSectionHeading(element: Element): string | null {
     let sibling = current.previousElementSibling;
     while (sibling) {
       if (/^(h[1-6]|legend)$/i.test(sibling.tagName)) {
-        const text = cleanText(sibling.textContent, 60);
+        const text = elementText(sibling).slice(0, 60);
         if (text) return text;
       }
       sibling = sibling.previousElementSibling;

@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillEntry } from "@/content/actuator";
+import { extractFields } from "@/content/extractor";
+import { verifyEntries } from "@/content/verifier";
+import type { FieldDescriptor, FillPlanEntry } from "@/shared/types";
+
+function preview(field: FieldDescriptor): FillPlanEntry {
+  return {
+    fieldId: field.id,
+    ref: field.ref,
+    controlKind: field.controlKind,
+    profileKey: "identity.givenName",
+    transform: "none",
+    value: "Avery",
+    confidence: 1,
+    status: "ready"
+  };
+}
+
+const direct = { simulateTyping: false };
+
+beforeEach(() => {
+  document.body.innerHTML = "";
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 160, 30));
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("the identity of a previewed field", () => {
+  it("keeps separate forms with the same name and radio names independent", () => {
+    document.body.innerHTML = `
+      <form name="guest"><input type="radio" name="gender" value="A"></form>
+      <form name="guest"><input type="radio" name="gender" value="B"></form>`;
+    const fields = extractFields();
+    expect(new Set(fields.map((field) => field.formKey)).size).toBe(2);
+    expect(fields.map((field) => field.options?.[0]?.value)).toEqual(["A", "B"]);
+  });
+
+  it("never transfers a preview to a different form occupying the same position", async () => {
+    document.body.innerHTML = '<form><input name="first" aria-label="First name"></form>';
+    const entry = preview(extractFields()[0]!);
+    const form = document.querySelector("form")!;
+    form.replaceWith(form.cloneNode(true));
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("input")!.value).toBe("");
+  });
+
+  it("invalidates an older preview when a wizard reuses the same input on rescan", async () => {
+    document.body.innerHTML = '<input aria-label="First name">';
+    const entry = preview(extractFields()[0]!);
+    const input = document.querySelector("input")!;
+    input.setAttribute("aria-label", "Last name");
+    const [next] = extractFields();
+    expect(next?.label).toBe("Last name");
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(input.value).toBe("");
+    expect(verifyEntries([entry])[0]?.status).toBe("detached");
+  });
+
+  it("does not mistake an inactive step for a newly rendered replacement", async () => {
+    document.body.innerHTML = `
+      <section><input name="first" aria-label="First name"></section>
+      <section hidden><input name="first" aria-label="First name"></section>`;
+    const entry = preview(extractFields()[0]!);
+    document.querySelector("section")!.remove();
+    document.querySelector("section")!.hidden = false;
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("input")!.value).toBe("");
+  });
+
+  it("protects a field even when a native label masks a new sensitive accessible name", async () => {
+    document.body.innerHTML = '<label>First name<input></label>';
+    const entry = preview(extractFields()[0]!);
+    const input = document.querySelector("input")!;
+    input.onfocus = () => input.setAttribute("aria-label", "Card number");
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(input.value).toBe("");
+  });
+
+  it("keeps editable contents out of form headings and radio option labels", () => {
+    document.body.innerHTML = `
+      <form><h2>Contact <textarea>synthetic-heading</textarea></h2>
+        <label>Choice <input type="radio" name="gender" value="A">
+          <span contenteditable="true">synthetic-notes</span>
+        </label>
+      </form>`;
+    const fields = extractFields();
+    expect(fields.find((field) => field.type === "radio")?.form?.label).toBe("Contact");
+    expect(JSON.stringify(fields)).not.toContain("synthetic-");
+  });
+
+  it("does not accept a relabelled option just because its value is unchanged", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="">Choose</option>
+        <option value="1">Canada</option>
+      </select>`;
+    const entry = { ...preview(extractFields()[0]!), value: "Canada", selectedOptionValue: "1" };
+    const select = document.querySelector("select")!;
+    select.options[1]!.text = "Germany";
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(select.value).toBe("");
+  });
+});

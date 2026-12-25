@@ -1,4 +1,4 @@
-import { resolveFieldElement } from "./extractor";
+import { ariaSelection, radioGroupElements, resolveFieldElement } from "./extractor";
 import { domRootFor } from "./domRoots";
 import type {
   FillPlanEntry,
@@ -6,23 +6,11 @@ import type {
   VerifyResult
 } from "../shared/types";
 
-function cssEscape(value: string): string {
-  return globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
-}
-
 function readValue(element: Element): string {
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox") return element.checked ? element.value || "true" : "";
     if (element.type === "radio") {
-      const owner: ParentNode = element.form ?? domRootFor(element);
-      const checked = element.name
-        ? owner.querySelector<HTMLInputElement>(
-            `input[type="radio"][name="${cssEscape(element.name)}"]:checked`
-          )
-        : element.checked
-          ? element
-          : null;
-      return checked?.value ?? "";
+      return radioGroupElements(element).find((radio) => radio.checked)?.value ?? "";
     }
     return element.value;
   }
@@ -32,17 +20,7 @@ function readValue(element: Element): string {
   if (element instanceof HTMLElement && element.getAttribute("contenteditable") === "true") {
     return element.textContent?.trim() ?? "";
   }
-  if (element instanceof HTMLElement) {
-    const selected = element.querySelector<HTMLElement>("[aria-selected='true'],[aria-checked='true']");
-    return (
-      element.getAttribute("aria-valuetext") ??
-      selected?.getAttribute("data-value") ??
-      selected?.textContent?.trim() ??
-      element.textContent?.trim() ??
-      ""
-    );
-  }
-  return "";
+  return ariaSelection(element) ?? "";
 }
 
 function normalizeText(value: string): string {
@@ -54,7 +32,8 @@ function semanticallyEqual(entry: FillPlanEntry, actual: string): boolean {
   if (entry.transform.startsWith("phone:")) {
     return actual.replace(/\D/g, "") === expected.replace(/\D/g, "");
   }
-  if (entry.controlKind === "native-select" || entry.controlKind === "radio-group") {
+  if (entry.controlKind === "native-select" || entry.controlKind === "radio-group" ||
+      entry.controlKind === "listbox" || entry.controlKind === "combobox") {
     return normalizeText(actual) === normalizeText(expected) ||
       normalizeText(actual) === normalizeText(entry.value);
   }
@@ -82,7 +61,8 @@ function validity(element: Element): { valid: boolean; errorText?: string | unde
       : true;
   const ariaInvalid = element.getAttribute("aria-invalid");
   const valid = nativeValid && ariaInvalid !== "true" && ariaInvalid !== "grammar" && ariaInvalid !== "spelling";
-  const error = errorText(element);
+  // aria-describedby often points to permanent help text.
+  const error = valid ? undefined : errorText(element);
   return { valid, ...(error ? { errorText: error } : {}) };
 }
 
