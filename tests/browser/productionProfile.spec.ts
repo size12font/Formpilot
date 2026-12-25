@@ -2,6 +2,45 @@ import { expect, fill, focusButton, requestCount, test } from "./fixtures";
 
 test.use({ build: "production" });
 
+test("resolves conflicting email defaults and uses the saved choice on the next form", async ({
+  context, extensionId, openTarget
+}) => {
+  const editor = await context.newPage();
+  await editor.goto(`chrome-extension://${extensionId}/options.html`);
+  await editor.setViewportSize({ width: 320, height: 720 });
+  const imported = {
+    version: 1,
+    identity: { givenName: "", familyName: "" },
+    contact: {
+      emails: ["first", "second"].map((name) => ({
+        label: "work", value: `${name}@example.invalid`, primary: true
+      })),
+      phones: []
+    },
+    addresses: [], custom: []
+  };
+  await editor.locator('input[type="file"]').setInputFiles({
+    name: "example.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(imported))
+  });
+  const choice = editor.getByRole("combobox", { name: "Primary email" });
+  await expect(choice).toHaveValue("");
+  expect(await editor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await choice.selectOption({ label: "2 (work)" });
+  await editor.getByRole("button", { name: "Save", exact: true }).press("Enter");
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  await editor.reload();
+  await expect(choice).toHaveValue("1");
+
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/plain/contact.html");
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Preview this form" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await expect(page.locator("#email")).toHaveValue("");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("#email")).toHaveValue("second@example.invalid");
+});
+
 test("a stale editor cannot turn off encryption after a passphrase change", async ({ context, extensionId }) => {
   const editor = await context.newPage();
   const url = `chrome-extension://${extensionId}/options.html`;

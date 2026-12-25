@@ -80,6 +80,14 @@ export function recordSuffix(label: string, index: number, total: number): strin
   return ` ${index + 1}${label.trim() ? ` (${label.trim()})` : ""}`;
 }
 
+// Earlier profiles used the first record without marking it primary.
+// Conflicting markers leave the choice to the user.
+export function primaryIndex(records: Array<{ primary?: boolean }>): number | null {
+  const index = records.findIndex((record) => record.primary);
+  if (index < 0) return 0;
+  return records.some((record, i) => i !== index && record.primary) ? null : index;
+}
+
 export function flattenProfile(profile: Profile): ProfileField[] {
   const fields: ProfileField[] = [];
   const push = (key: string, label: string, value: unknown) => {

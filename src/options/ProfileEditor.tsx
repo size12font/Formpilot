@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type Dispatch, type StateUpdater } from "preact/hooks";
-import { cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, isProfileDate, parseProfile, recordSuffix } from "../shared/profile";
+import {
+  cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, isProfileDate, parseProfile, primaryIndex, recordSuffix
+} from "../shared/profile";
 import {
   DEFAULT_SETTINGS,
   deleteProfile,
@@ -391,6 +393,30 @@ function patchEntry<T>(items: T[], index: number, fallback: T, patch: Partial<T>
   return next;
 }
 
+function PrimaryChoice<T extends { label: string; primary?: boolean }>({ kind, records, update }: {
+  kind: string;
+  records: T[];
+  update: (next: T[]) => void;
+}) {
+  const id = useId();
+  if (records.length < 2) return null;
+  const primary = primaryIndex(records);
+  return (
+    <div class="primary-choice">
+      <label for={id}>Primary {kind}</label>
+      <select id={id} value={primary ?? ""} aria-describedby="primary-hint" onInput={(event) => {
+        const selected = Number(event.currentTarget.value);
+        update(records.map((record, index) => ({ ...record, primary: index === selected })));
+      }}>
+        {primary === null && <option disabled value="">Multiple marked primary</option>}
+        {records.map(({ label }, index) => (
+          <option key={index} value={index}>{recordSuffix(label, index, records.length).trim()}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function DateField({ label, value = "", update }: {
   label: string;
   value: string | undefined;
@@ -474,6 +500,23 @@ function ProfileFields({ profile, setProfile, expanded }: {
 
   return (
     <>
+      {(emails.length > 1 || phones.length > 1 || addresses.length > 1) && (
+        <section>
+          <h2>Automatic suggestions</h2>
+          <p id="primary-hint">
+            Choose one primary record per group. If several are marked primary, FormPilot leaves the choice to you.
+            Matches you saved for a specific form take priority.
+          </p>
+          <div class="grid">
+            <PrimaryChoice kind="email" records={emails}
+              update={(emails) => setProfile({ ...profile, contact: { ...profile.contact, emails } })} />
+            <PrimaryChoice kind="phone" records={phones}
+              update={(phones) => setProfile({ ...profile, contact: { ...profile.contact, phones } })} />
+            <PrimaryChoice kind="address" records={addresses}
+              update={(addresses) => setProfile({ ...profile, addresses })} />
+          </div>
+        </section>
+      )}
       <section>
         <h2>Name and contact</h2>
         <div class="grid">

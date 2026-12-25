@@ -241,6 +241,7 @@ describe("profile editor", () => {
     await openEditor();
     expect(field("Given name").closest("details")).toBeNull();
     expect(field("Email").closest("details")).toBeNull();
+    expect(document.querySelector("select")).toBeNull();
     expect(field("Passport number").closest("details")?.open).toBe(false);
     const address = field("City").closest("details")!;
     expect(address.open).toBe(false);
@@ -299,6 +300,37 @@ describe("profile editor", () => {
       expect(field(phone).value).toBe(profile.contact.phones[index]!.number);
       expect(labels.get(`addresses[${index}].city`)).toBe(`Address ${index + 1} (home) city`);
     }
+  });
+
+  it("shows the actual defaults, resolves conflicts and keeps saved record numbers stable", async () => {
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "work", value: "second@example.invalid", primary: true });
+    profile.contact.phones[0]!.primary = false;
+    profile.contact.phones.push({ label: "mobile", countryCode: "+1", number: "2025550197" });
+    profile.addresses[0]!.primary = false;
+    profile.addresses.push({ ...profile.addresses[0]!, city: "Elsewhere", primary: true });
+    await saveProfile(profile);
+    const matches = [{ profileKey: "contact.emails[0].value" }];
+    local.data[CACHE_KEY] = matches;
+    await openEditor();
+
+    expect(field("Primary email").value).toBe("");
+    expect(field("Primary phone").value).toBe("0");
+    expect(field("Primary address").value).toBe("1");
+    expect(field("Primary phone").textContent).toContain("2 (mobile)");
+    enter("Primary email", "1");
+    enter("Primary phone", "1");
+    enter("Primary address", "0");
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("Unsaved");
+    expect(await getProfile()).toEqual(profile);
+    await submit();
+
+    const saved = (await getProfile())!;
+    expect(saved.contact.emails.map((item) => item.primary)).toEqual([false, true]);
+    expect(saved.contact.phones.map((item) => item.primary)).toEqual([false, true]);
+    expect(saved.addresses.map((item) => item.primary)).toEqual([true, false]);
+    expect(flattenProfile(saved)).toEqual(flattenProfile(profile));
+    expect(local.data[CACHE_KEY]).toBe(matches);
   });
 
   it("forgets the previous profile's saved matches only when the import is committed", async () => {
