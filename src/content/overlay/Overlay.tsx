@@ -45,6 +45,12 @@ function needsReview(row: RowState): boolean {
   return row.status === "low-confidence" || row.status === "unresolved-option" || Boolean(editError(row));
 }
 
+function warningText(warning: string | undefined): string {
+  if (warning === "too-long") return "Too long for this field. Enter a shorter value on the page.";
+  if (warning === "single-line") return "This field accepts one line. Choose a different value or fill it on the page.";
+  return "Check the format before filling.";
+}
+
 function statusLabel(row: RowState): string {
   if (row.result) return outcomes[row.result];
   if (row.status === "skipped-sensitive") return "Protected";
@@ -231,6 +237,8 @@ function Overlay(props: OverlayProps) {
           const status = statusLabel(row);
           const error = editError(row);
           const description = error || row.warning ? `status-${index} warning-${index}` : `status-${index}`;
+          const ValueEditor = row.controlKind === "textarea" || row.controlKind === "contenteditable"
+            ? "textarea" : "input";
           if (locked) return (
             <div class="fp-row fp-protected" key={row.fieldId}>
               <span>{label}</span><span>{status}</span>
@@ -255,7 +263,7 @@ function Overlay(props: OverlayProps) {
                 />
                 <span>{label}</span>
               </label>
-              {row.status === "ready" && <input
+              {row.status === "ready" && <ValueEditor
                 class="fp-value"
                 aria-label={`Value for ${label}`}
                 aria-describedby={description}
@@ -268,7 +276,7 @@ function Overlay(props: OverlayProps) {
                 onInput={(event) => updateRow(row.fieldId, { value: event.currentTarget.value })}
               />}
               {(error || row.warning) && <p class="fp-warning" id={`warning-${index}`}>
-                {error ?? (row.warning === "too-long" ? "Too long for this field. Enter a shorter value on the page." : "Check the format before filling.")}
+                {error ?? warningText(row.warning)}
               </p>}
               <div class="fp-meta">
                 <select
@@ -344,7 +352,7 @@ const STYLE = `
   .fp-actions { flex-wrap: wrap; border-top: 1px solid #e5e7eb; border-bottom: 0; }
   h2 { font-size: 16px; margin: 0; font-weight: 700; }
   p { margin: 2px 0 0; color: #475569; font-size: 12px; }
-  button, input, select {
+  button, input, textarea, select {
     font: inherit;
     border-radius: 6px;
     border: 1px solid #d1d5db;
@@ -368,6 +376,7 @@ const STYLE = `
   .fp-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; font-weight: 650; }
   .fp-check span { min-width: 0; overflow-wrap: anywhere; }
   .fp-value { width: 100%; box-sizing: border-box; padding: 7px 8px; }
+  textarea.fp-value { min-height: 5em; resize: vertical; }
   .fp-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
   .fp-meta select { min-width: 0; width: 100%; padding: 6px 7px; }
   .fp-meta span { color: #4b5563; font-size: 12px; }

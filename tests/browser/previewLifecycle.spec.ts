@@ -69,6 +69,30 @@ test("reports a cleared value and does not learn it", async ({ openTarget, exten
   expect(await popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? [])).toEqual([]);
 });
 
+test("preserves a line break entered in an address preview without submitting", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<form><label>Street address<textarea autocomplete="street-address"></textarea></label></form>';
+    document.querySelector("form")!.onsubmit = (event) => {
+      event.preventDefault();
+      document.body.dataset.submitted = "true";
+    };
+  });
+  const popup = await preview(page, extensionId, tabId);
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("1 Road");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Unit 4");
+  await expect(page.locator("textarea")).toHaveValue("");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("textarea")).toHaveValue("1 Road\nUnit 4");
+  await expect(page.locator("body")).not.toHaveAttribute("data-submitted", "true");
+  expect(await popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? [])).toEqual([]);
+});
+
 test("stops a write if a field requests a blank answer on focus", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "plain/contact.html");
   await page.evaluate(() => {

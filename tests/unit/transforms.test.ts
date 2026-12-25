@@ -43,6 +43,16 @@ const selectField: FieldDescriptor = {
 };
 
 describe("transforms", () => {
+  it("keeps address lines separate and measures the value the textarea will receive", () => {
+    const address = { ...profile.addresses[0]!, street: "1 Road\r\nUnit 4" };
+    const input = { ...selectField, tag: "input", options: undefined };
+    const valueFor = (field: FieldDescriptor) =>
+      transformProfileValue({ ...profile, addresses: [address] }, "addresses[0].street", "none", field);
+    expect(valueFor(input)).toEqual({ value: "", warning: "single-line" });
+    expect(valueFor({ ...input, tag: "textarea", controlKind: "textarea", maxLength: 13 }))
+      .toEqual({ value: "1 Road\nUnit 4" });
+  });
+
   it("formats dates", () => {
     expect(transformProfileValue(profile, "identity.dateOfBirth", "date:DD/MM/YYYY").value).toBe(
       "09/07/1990"

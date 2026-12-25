@@ -143,6 +143,15 @@ export function transformProfileValue(
       .join(" ");
   }
 
+  // An input would silently join address lines. A textarea counts CRLF as
+  // one character, including when we type each character separately.
+  if (field?.tag === "input" && !field.options && /[\r\n]/.test(value)) {
+    return { value: "", warning: "single-line" };
+  }
+  if (field?.tag === "textarea" || field?.controlKind === "contenteditable") {
+    value = value.replace(/\r\n?/g, "\n");
+  }
+
   if (field?.options && value) {
     const country = /\.(country|passportIssuingCountry|nationality)$/.test(profileKey);
     const splitDate = transform.startsWith("date:split-");

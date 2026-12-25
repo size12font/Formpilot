@@ -42,6 +42,9 @@ function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel }: Checkp
   if (entry.selectedOptionValue !== undefined) {
     return actual === entry.selectedOptionValue && optionLabel === entry.value;
   }
+  if (/[\r\n]/.test(entry.value) || /[\r\n]/.test(actual)) {
+    return actual.replace(/\r\n?/g, "\n") === entry.value.replace(/\r\n?/g, "\n");
+  }
   if (entry.transform.startsWith("phone:")) {
     const digits = entry.value.replace(/\D/g, "");
     return Boolean(digits) && actual.replace(/\D/g, "") === digits;

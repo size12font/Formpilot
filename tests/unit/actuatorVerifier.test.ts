@@ -11,6 +11,19 @@ describe("actuator and verifier", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("flags a page that joins separate address lines after filling", async () => {
+    document.body.innerHTML = '<textarea aria-label="Street address"></textarea>';
+    const entry: FillPlanEntry = {
+      fieldId: extractFields()[0]!.id, controlKind: "textarea",
+      profileKey: "addresses[0].street", transform: "none", value: "1 Road\nUnit 4",
+      confidence: 1, status: "ready"
+    };
+    await fillEntry(entry, { simulateTyping: true });
+    expect(verifyEntries([entry])[0]?.status).toBe("ok");
+    document.querySelector("textarea")!.value = "1 Road Unit 4";
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+  });
+
   it("reports cleared when site JS removes value on blur", async () => {
     document.body.innerHTML = `<input id="email" />`;
     const input = document.getElementById("email") as HTMLInputElement;
