@@ -973,9 +973,9 @@ svg {
   margin: 0;
 }
 .match-count {
-  font-size: 8px;
+  font-size: 11px;
   background: #e8eee4;
-  color: #608061;
+  color: #38583b;
   padding: 4px 7px;
   border-radius: 4px;
 }
@@ -1005,25 +1005,22 @@ svg {
   cursor: pointer;
 }
 .preview-row-label {
-  color: #787161;
+  color: #615b4d;
   flex: none;
-  font-size: 10px;
+  font-size: 12px;
 }
 .preview-row-value {
   margin-left: auto;
   text-align: right;
   color: #625f55;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .preview-row.is-skipped {
-  opacity: 0.65;
   cursor: default;
 }
 .preview-row.is-skipped .preview-row-value {
   font-style: italic;
-  font-size: 9px;
+  font-size: 11px;
 }
 .success-illustration {
   position: relative;
@@ -2376,14 +2373,11 @@ details[open] .faq-plus::after {
     min-height: 33px;
   }
   .preview-row-label {
-    font-size: 10px;
+    font-size: 11px;
   }
   .preview-row input {
     width: 15px;
     height: 15px;
-  }
-  .match-count {
-    font-size: 9px;
   }
   .success-content {
     padding-top: 3px;

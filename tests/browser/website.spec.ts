@@ -28,6 +28,10 @@ for (const width of [320, 1360]) {
     const link = page.getByRole("link", { name: "Try the Chrome preview" });
     await expect(link).toBeHidden();
     await page.getByRole("button", { name: "Preview autofill" }).click();
+    await expect(page.getByRole("checkbox", { name: "Fill first name" })).toBeFocused();
+    expect(await page.locator(".preview-row-value").evaluateAll((values) =>
+      values.filter((value) => value.scrollWidth > value.clientWidth).map((value) => value.id)
+    )).toEqual([]);
     await page.getByRole("button", { name: "Fill 6 fields" }).press("Enter");
     await expect(page.getByRole("button", { name: "Undo fill" })).toBeFocused();
     await expect(link).toBeInViewport({ ratio: 1 });
@@ -76,4 +80,39 @@ test("distinguishes a completed demo from prefilled, edited and cancelled runs",
   await expect(page.locator(".demo-shell")).toHaveAttribute("data-state", "idle");
   await expect(link).toBeHidden();
   await expect(page.locator("#sample-progress")).toHaveText("0 of 6 filled");
+});
+
+test("opens the privacy answer directly and explains what the page can read", async ({ page }) => {
+  await page.getByRole("link", { name: "A little more on privacy" }).click();
+  await expect(page.locator("#privacy-answer")).toBeFocused();
+  const answer = page.locator("#privacy-answer + .faq-answer");
+  await expect(answer).toContainText("screenshot of the active tab");
+  await expect(answer).toContainText("before you submit");
+  await page.reload();
+  await expect(answer).toBeVisible();
+});
+
+test("starts keyboard review at the first suggestion and exposes the proposed answer", async ({ page }) => {
+  await page.locator("#demo-firstName").fill("My entry");
+  await page.getByRole("button", { name: "Preview autofill" }).press("Enter");
+  const lastName = page.getByRole("checkbox", { name: "Fill last name" });
+  await expect(lastName).toBeFocused({ timeout: 2_000 });
+  await expect(lastName).toHaveAccessibleDescription("Parker");
+  await page.keyboard.press("Space");
+  await expect(page.locator("#fill-action")).toHaveText("Fill 4 fields");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("checkbox", { name: "Fill email address" })).toBeFocused();
+});
+
+test("leaves a usable next action when the visitor completes the last field during review", async ({ page }) => {
+  const action = page.locator("#fill-action");
+  await action.click();
+  for (const input of await page.locator("#sample-form input").all()) await input.fill("example");
+  await expect(action).toHaveText("Try another form", { timeout: 2_000 });
+  await expect(action).toBeEnabled();
+  await expect(page.locator(".install-link")).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("Nothing was changed.");
+  await page.locator("#demo-email").clear();
+  await action.click();
+  await expect(action).toHaveText("Fill 1 field");
 });

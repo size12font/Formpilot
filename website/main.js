@@ -157,6 +157,7 @@ function renderForm(type, notify = false) {
 }
 
 function updateReview() {
+  if (filledCount() === forms[currentForm].fields.length) return showComplete();
   const available = forms[currentForm].fields.filter(
     ([key]) => selected.has(key) && !inputFor(key).value.trim(),
   );
@@ -207,8 +208,22 @@ function preview() {
   );
   const count = selected.size;
   if (!count) return showComplete();
-  pilot.innerHTML = `<div class="preview-header"><h4 class="pilot-title">A quick check.</h4><span class="match-count">${count} selected</span></div><p class="pilot-description">Your details look right? Choose what to fill.</p><div class="preview-list">${forms[currentForm].fields.map(([key, label]) => `<label class="preview-row"><input type="checkbox" data-match="${key}" aria-label="Fill ${label.toLowerCase()}" ${selected.has(key) ? "checked" : "disabled"}/><span class="preview-row-label">${label}</span><span class="preview-row-value">${selected.has(key) ? profile[key] : "Keeping your entry"}</span></label>`).join("")}</div>`;
+  pilot.innerHTML = `
+    <div class="preview-header">
+      <h4 class="pilot-title">A quick check.</h4>
+      <span class="match-count">${count} selected</span>
+    </div>
+    <p class="pilot-description">Check the suggested details and choose what to fill.</p>
+    <div class="preview-list">${forms[currentForm].fields.map(([key, label]) => `
+      <label class="preview-row">
+        <input type="checkbox" data-match="${key}" aria-label="Fill ${label.toLowerCase()}"
+          aria-describedby="suggestion-${key}" />
+        <span class="preview-row-label">${label}</span>
+        <span class="preview-row-value" id="suggestion-${key}"></span>
+      </label>`).join("")}
+    </div>`;
   updateReview();
+  pilot.querySelector("input:enabled")?.focus();
   announce(
     `${count} ${count === 1 ? "field" : "fields"} matched. Review the suggested details, then choose Fill.`,
   );
@@ -331,7 +346,7 @@ fieldsContainer.addEventListener("input", (event) => {
   // Once edited, even a later matching value is the visitor's own entry.
   filledValues.delete(wrapper.dataset.field);
   updateProgress();
-  if (state === "review") updateReview();
+  if (state === "review") return updateReview();
   if ((state === "filled" && !filledValues.size) || state === "complete") renderIdle();
 });
 
