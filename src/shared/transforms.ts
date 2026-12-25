@@ -1,5 +1,5 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js";
-import { consistentCountry, countryCandidates, countryIso2, countryName } from "./countries";
+import { consistentCountry, countryCandidates, countryIso2, countryName, usStateCode } from "./countries";
 import { normalizeText } from "./fuzzy";
 import { getProfileValue } from "./profile";
 import type { FieldDescriptor, Profile, TransformName } from "./types";
@@ -158,19 +158,24 @@ export function transformProfileValue(
     const targets = country ? countryCandidates(raw, pageLang)
       : splitDate ? dateOptionLabels(value, transform, pageLang) : [value];
     const aliases = new Set(targets.map(normalizeText).filter(Boolean));
-    // A month may use zero-based IDs. Gender and custom options can also
-    // have arbitrary internal keys that contradict the displayed answer.
-    const visibleOnly = splitDate || profileKey === "identity.gender" || profileKey.startsWith("custom.");
-    const matches = field.options.filter((option) =>
-      aliases.has(normalizeText(option.text || option.value)) ||
-      (!visibleOnly && aliases.has(normalizeText(option.value)))
-    );
+    const region = /^addresses\[(\d+)\]\.region$/.exec(profileKey);
+    const address = region && profile.addresses[Number(region[1])];
+    const state = address && countryIso2(address.country, pageLang) === "US" ? usStateCode(value) : undefined;
+    // An internal ID alone cannot establish the displayed answer. Only use
+    // country codes when we can also confirm the translated label below.
+    const matches = field.options.filter((option) => {
+      if (!option.text.trim()) return false;
+      if (state) return usStateCode(option.text) === state;
+      return aliases.has(normalizeText(option.text)) || (country && aliases.has(normalizeText(option.value)));
+    });
     const match = matches[0];
+    const submittedState = state && match && usStateCode(match.value);
     if (match && matches.length === 1 &&
         field.options.filter((option) => option.value === match.value).length === 1 &&
+        (!submittedState || submittedState === state) &&
         (!country || consistentCountry(raw, match, pageLang))) {
       selectedOptionValue = match.value;
-      value = match.text || match.value;
+      value = match.text;
     }
   }
 

@@ -13,7 +13,7 @@ export function normalizeText(value: string): string {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[\s_-]+/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 

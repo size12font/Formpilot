@@ -56,11 +56,35 @@ describe("option resolution", () => {
   it("does not let a hidden option key override a different displayed answer", () => {
     for (const [profileKey, value, text] of [
       ["identity.gender", "Non-binary", "Female"],
-      ["custom.department", "Quality Assurance", "Sales"]
+      ["custom.department", "Quality Assurance", "Sales"],
+      ["contact.emails[0].value", "avery.example@example.com", "other@example.com"],
+      ["addresses[0].city", "Testville", "Springfield"],
+      ["work.company", "Example Labs", "Other Company"],
+      ["identity.givenName", "Avery", ""]
     ] as const) {
       const field = { ...select, label: null, options: [{ value, text }] };
       expect(recomputePlanEntry(field, QA_PROFILE, "en", { profileKey, transform: "none" }))
         .toMatchObject({ status: "unresolved-option" });
+    }
+  });
+
+  it("requires region abbreviations to agree with the address country, label and any known state code", () => {
+    const profile = structuredClone(QA_PROFILE);
+    const correction = { profileKey: "addresses[0].region", transform: "none" } as const;
+    const choose = (value: string, text: string) => recomputePlanEntry(
+      { ...select, label: "State", options: [{ value, text }] }, profile, "en", correction
+    );
+    expect(choose("CA", "California")).toMatchObject({ status: "ready", value: "California" });
+    expect(choose("42", "California")).toMatchObject({ status: "ready", selectedOptionValue: "42" });
+    expect(choose("CA", "Colorado").status).toBe("unresolved-option");
+    expect(choose("CO", "California").status).toBe("unresolved-option");
+    profile.addresses[0]!.country = "United States";
+    profile.addresses[0]!.region = "New York";
+    expect(choose("42", "NY")).toMatchObject({ status: "ready", value: "NY" });
+    for (const otherCountry of ["", "AU"]) {
+      profile.addresses[0]!.country = otherCountry;
+      profile.addresses[0]!.region = "WA";
+      expect(choose("WA", "Washington").status).toBe("unresolved-option");
     }
   });
 
@@ -84,6 +108,10 @@ describe("option resolution", () => {
       profileKey: "custom.department", transform: "none"
     })).toMatchObject({ status: "unresolved-option" });
     expect(bestFuzzyOption("C++", options, 1)).toBeNull();
+    profile.custom[0]!.value = "team-a";
+    expect(recomputePlanEntry({ ...select, options: [{ value: "42", text: "team_a" }] }, profile, "en", {
+      profileKey: "custom.department", transform: "none"
+    })).toMatchObject({ status: "unresolved-option" });
   });
 
   it("uses the same option for preview and fill when a model suggests a different value", async () => {

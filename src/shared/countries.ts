@@ -82,3 +82,27 @@ export function countryCandidates(value: string, lang: string): string[] {
   for (const alias of COUNTRY_ALIASES[iso2] ?? []) candidates.add(alias);
   return [...candidates].filter(Boolean);
 }
+
+// Resolve abbreviations only for a known US address. For example, WA can
+// stand for Washington or Western Australia.
+const US_STATES = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado",
+  CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia",
+  HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky",
+  LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
+  MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire",
+  NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota",
+  OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina",
+  SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia",
+  WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming"
+};
+
+const STATE_CODES = new Map<string, string>();
+for (const [code, name] of Object.entries(US_STATES)) {
+  STATE_CODES.set(code, code);
+  STATE_CODES.set(name.toUpperCase(), code);
+}
+
+export function usStateCode(value: string): string | undefined {
+  return STATE_CODES.get(value.trim().toUpperCase());
+}
