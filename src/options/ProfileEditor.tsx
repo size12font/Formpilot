@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type Dispatch, type StateUpdater } from "preact/hooks";
-import { cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, parseProfile } from "../shared/profile";
+import { useEffect, useId, useRef, useState, type Dispatch, type StateUpdater } from "preact/hooks";
+import { cloneEmptyProfile, EMPTY_PROFILE, flattenProfile, isProfileDate, parseProfile } from "../shared/profile";
 import {
   DEFAULT_SETTINGS,
   deleteProfile,
@@ -387,6 +387,27 @@ function entryLabel(label: string, index: number, total: number): string {
   return ` ${index + 1}${label ? ` (${label})` : ""}`;
 }
 
+function DateField({ label, value = "", update }: {
+  label: string;
+  value: string | undefined;
+  update: (value: string) => void;
+}) {
+  const id = useId();
+  const message = isProfileDate(value) ? "" : "Enter a valid date in YYYY-MM-DD format or clear this field.";
+  return (
+    <div class="date-field">
+      <label>
+        {label}
+        <input type={message ? "text" : "date"} value={value}
+          aria-describedby={message ? id : undefined} aria-invalid={Boolean(message)}
+          ref={(input) => input?.setCustomValidity(message)}
+          onInput={(event) => update(event.currentTarget.value)} />
+      </label>
+      {message && <p role="alert" id={id}>{message}</p>}
+    </div>
+  );
+}
+
 function ProfileFields({ profile, setProfile, expanded }: {
   profile: Profile;
   setProfile: Dispatch<StateUpdater<Profile>>;
@@ -488,10 +509,8 @@ function ProfileFields({ profile, setProfile, expanded }: {
             Middle name
             <input value={profile.identity.middleName ?? ""} onInput={(event) => updateIdentity("middleName", event.currentTarget.value)} />
           </label>
-          <label>
-            Date of birth
-            <input type="date" value={profile.identity.dateOfBirth ?? ""} onInput={(event) => updateIdentity("dateOfBirth", event.currentTarget.value)} />
-          </label>
+          <DateField label="Date of birth" value={profile.identity.dateOfBirth}
+            update={(value) => updateIdentity("dateOfBirth", value)} />
           <label>
             Gender
             <input value={profile.identity.gender ?? ""} onInput={(event) => updateIdentity("gender", event.currentTarget.value)} />
@@ -550,10 +569,8 @@ function ProfileFields({ profile, setProfile, expanded }: {
             Passport number
             <input value={profile.documents?.passportNumber ?? ""} onInput={(event) => updateDocuments("passportNumber", event.currentTarget.value)} />
           </label>
-          <label>
-            Passport expiry
-            <input type="date" value={profile.documents?.passportExpiry ?? ""} onInput={(event) => updateDocuments("passportExpiry", event.currentTarget.value)} />
-          </label>
+          <DateField label="Passport expiry" value={profile.documents?.passportExpiry}
+            update={(value) => updateDocuments("passportExpiry", value)} />
           <label>
             Passport issuing country
             <input value={profile.documents?.passportIssuingCountry ?? ""} onInput={(event) => updateDocuments("passportIssuingCountry", event.currentTarget.value)} />

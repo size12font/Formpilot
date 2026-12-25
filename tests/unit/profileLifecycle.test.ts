@@ -262,6 +262,24 @@ describe("profile editor", () => {
     expect(await getProfile()).toEqual(profile);
   });
 
+  it("shows unrecognised dates for repair instead of silently offering hidden values", async () => {
+    const legacy = cloneEmptyProfile();
+    legacy.identity.dateOfBirth = "29/02/2000";
+    legacy.documents = { passportExpiry: "2031-02-29" };
+    local.data[PROFILE_KEY] = legacy;
+    await openEditor();
+    expect(field("Date of birth").value).toBe("29/02/2000");
+    expect(field("Passport expiry").value).toBe("2031-02-29");
+    expect(document.querySelector("form")?.checkValidity()).toBe(false);
+    expect(flattenProfile(legacy)).toEqual([]);
+    enter("Date of birth", "2000-02-29");
+    enter("Passport expiry", "");
+    expect(field("Date of birth").type).toBe("date");
+    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    await submit();
+    expect(flattenProfile((await getProfile())!).map(({ value }) => value)).toEqual(["2000-02-29"]);
+  });
+
   it("shows the reason a deletion stopped and keeps the stale draft available", async () => {
     await saveProfile(QA_PROFILE);
     await openEditor();

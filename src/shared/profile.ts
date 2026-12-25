@@ -3,6 +3,14 @@ import type { Profile, ProfileField } from "./types";
 
 const labelled = { label: z.string(), primary: z.boolean().optional() };
 const optionalText = z.string().optional();
+const isoDate = z.string().date();
+
+// Keep older files readable even when a date needs manual correction.
+// Native date inputs cannot display invalid calendar dates or year zero.
+export function isProfileDate(value: string | undefined): boolean {
+  return !value || (!value.startsWith("0000-") && isoDate.safeParse(value).success);
+}
+
 const customFields = z.array(z.object({
   key: z.string().trim().min(1),
   label: z.string(),
@@ -77,7 +85,9 @@ export function flattenProfile(profile: Profile): ProfileField[] {
   push("identity.givenName", "Given name", profile.identity.givenName);
   push("identity.familyName", "Family name", profile.identity.familyName);
   push("identity.middleName", "Middle name", profile.identity.middleName);
-  push("identity.dateOfBirth", "Date of birth", profile.identity.dateOfBirth);
+  if (isProfileDate(profile.identity.dateOfBirth)) {
+    push("identity.dateOfBirth", "Date of birth", profile.identity.dateOfBirth);
+  }
   push("identity.gender", "Gender", profile.identity.gender);
   push("identity.nationality", "Nationality", profile.identity.nationality);
   push("identity.placeOfBirth", "Place of birth", profile.identity.placeOfBirth);
@@ -115,7 +125,9 @@ export function flattenProfile(profile: Profile): ProfileField[] {
 
   if (profile.documents) {
     push("documents.passportNumber", "Passport number", profile.documents.passportNumber);
-    push("documents.passportExpiry", "Passport expiry", profile.documents.passportExpiry);
+    if (isProfileDate(profile.documents.passportExpiry)) {
+      push("documents.passportExpiry", "Passport expiry", profile.documents.passportExpiry);
+    }
     push(
       "documents.passportIssuingCountry",
       "Passport issuing country",

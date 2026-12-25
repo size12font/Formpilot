@@ -90,6 +90,10 @@ section {
   margin-top: 12px;
 }
 
+.date-field {
+  min-width: 0;
+}
+
 fieldset > details {
   border-top: 1px solid #d8dde6;
 }
