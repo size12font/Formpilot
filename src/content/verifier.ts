@@ -8,19 +8,20 @@ import type {
 
 interface Checkpoint extends VerifyCheckpoint {
   optionLabel?: string;
-  optionValue?: string;
+  combobox?: { labels: string[]; ids: string[] };
 }
 
-function readValue(element: Element, kind: FillPlanEntry["controlKind"]): Pick<Checkpoint, "actual" | "optionLabel" | "optionValue"> {
+function readValue(element: Element, kind: FillPlanEntry["controlKind"]): Pick<Checkpoint, "actual" | "optionLabel" | "combobox"> {
   if (kind === "combobox") {
     const selection = ariaSelection(element);
-    // Menus often disappear after a click. Check whichever evidence remains
-    // without confusing an opaque option ID with the displayed answer.
-    const label = selection?.text ?? element.getAttribute("aria-valuetext");
-    const id = selection?.text !== undefined ? selection.value : element.getAttribute("data-value");
+    // A retained menu and its control can disagree after a delayed update.
+    // Check both when present, keeping opaque IDs separate from labels.
+    const labels = [selection?.text, element.getAttribute("aria-valuetext")].filter((s) => s != null);
+    const ids = [selection?.text !== undefined ? selection.value : null, element.getAttribute("data-value")]
+      .filter((s) => s !== null);
     const displayed = !element.querySelector("[role='option']") && element.textContent?.trim();
-    const actual = element instanceof HTMLInputElement ? element.value : displayed || label || "";
-    return { actual, ...(label !== null && { optionLabel: label }), ...(id !== null && { optionValue: id }) };
+    const actual = element instanceof HTMLInputElement ? element.value : displayed || labels[0] || "";
+    return { actual, combobox: { labels, ids } };
   }
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox") return { actual: element.checked ? element.value || "true" : "" };
@@ -48,15 +49,15 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
-function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel, optionValue }: Checkpoint): boolean {
+function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel, combobox }: Checkpoint): boolean {
   // Replacing the options can reuse an ID for a different answer.
   if (entry.selectedOptionValue !== undefined) {
     return actual === entry.selectedOptionValue && optionLabel === entry.value;
   }
-  if (entry.controlKind === "combobox") {
+  if (combobox) {
     const chosen = chosenComboboxValue(entry.fieldId);
-    if (chosen !== undefined && optionValue !== undefined && chosen !== optionValue) return false;
-    if (optionLabel !== undefined && normalizeText(optionLabel) !== normalizeText(entry.value)) return false;
+    if (chosen !== undefined && combobox.ids.some((id) => id !== chosen)) return false;
+    if (combobox.labels.some((label) => normalizeText(label) !== normalizeText(entry.value))) return false;
   }
   if (/[\r\n]/.test(entry.value) || /[\r\n]/.test(actual)) {
     return actual.replace(/\r\n?/g, "\n") === entry.value.replace(/\r\n?/g, "\n");

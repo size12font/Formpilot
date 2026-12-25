@@ -481,10 +481,21 @@ describe("option safety", () => {
     };
     expect((await fillEntry(entry, direct)).status).toBe("filled");
     expect(verifyEntries([entry])[0]?.status).toBe("ok");
+    input.dataset.value = "43";
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+    input.dataset.value = "42";
+    input.setAttribute("aria-valuetext", "Germany");
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+    input.setAttribute("aria-valuetext", "Canada");
+    expect(verifyEntries([entry])[0]?.status).toBe("ok");
     choice.dataset.value = "43";
     expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
     choice.dataset.value = "42";
     choice.textContent = "Germany";
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+    choice.remove();
+    expect(verifyEntries([entry])[0]?.status).toBe("ok");
+    input.dataset.value = "43";
     expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
   });
 
