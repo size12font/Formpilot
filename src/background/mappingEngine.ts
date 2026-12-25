@@ -1,6 +1,6 @@
 import { getCachedMappings } from "./signatureCache";
 import { mapFieldsWithPromptApi } from "./promptClient";
-import { flattenProfile } from "../shared/profile";
+import { flattenProfile, primaryIndex } from "../shared/profile";
 import { entryStatusForSafety, safetyDecision } from "../shared/safety";
 import { formSignature } from "../shared/signature";
 import { transformProfileValue } from "../shared/transforms";
@@ -71,12 +71,6 @@ function keyForIndexedField(
 ): string | null {
   const key = `${prefix}[${index}].${fieldName}`;
   return keys.includes(key) ? key : null;
-}
-
-function primaryIndex(records: Array<{ primary?: boolean }>): number | null {
-  const index = records.findIndex((record) => record.primary);
-  if (index < 0) return 0;
-  return records.some((record, i) => i !== index && record.primary) ? null : index;
 }
 
 // Match each semantic key to one record. Never patch a missing address part
