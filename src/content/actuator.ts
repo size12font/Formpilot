@@ -6,8 +6,10 @@ import {
   resolveFieldElement
 } from "./extractor";
 import { domRootFor } from "./domRoots";
-import { bestFuzzyOption } from "../shared/fuzzy";
-import { safetyDecision } from "../shared/safety";
+import { protectedInstructions } from "./labels";
+import { consistentCountry } from "../shared/countries";
+import { bestFuzzyOption, normalizeText } from "../shared/fuzzy";
+import { protectedTextReason, safetyDecision } from "../shared/safety";
 import type { FillPlanEntry } from "../shared/types";
 
 export interface FillOptions {
@@ -99,15 +101,22 @@ function choose<T extends HTMLElement>(
 ): T | undefined {
   // A reviewed option is binding. Never substitute a fuzzy alternative if
   // it disappeared or became disabled after the preview.
+  const match = entry.selectedOptionValue !== undefined
+    ? options.find((option) => option.value === entry.selectedOptionValue)
+    : bestFuzzyOption(entry.value, options, 1)?.option;
+  if (!match || options.filter((option) => option.value === match.value).length !== 1) return;
   if (entry.selectedOptionValue !== undefined) {
-    const matches = options.filter((option) => option.value === entry.selectedOptionValue);
-    const match = matches[0];
-    if (matches.length !== 1 || !match || entry.value !== (match.text || match.value)) {
-      return undefined;
-    }
-    return match.element;
+    if (entry.value !== (match.text || match.value)) return;
+  } else {
+    // A delayed menu wasn't available in the preview. A matching internal
+    // value alone never justifies clicking a differently labelled option.
+    if (normalizeText(entry.value) !== normalizeText(match.text)) return;
+    if (/\.(country|passportIssuingCountry|nationality)$/.test(entry.profileKey) &&
+        !consistentCountry(entry.value, match, document.documentElement.lang || "en")) return;
   }
-  return bestFuzzyOption(entry.value, options, 1)?.option.element;
+  const signals = [match.text, match.value, match.element.getAttribute("aria-label")];
+  if (protectedTextReason(signals.join(" | ")) || protectedInstructions(match.element)) return;
+  return match.element;
 }
 
 function fillSelect(element: HTMLSelectElement, entry: FillPlanEntry): boolean {

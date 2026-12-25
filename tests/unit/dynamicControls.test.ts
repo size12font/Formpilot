@@ -146,6 +146,66 @@ describe("changes between preview and fill", () => {
 });
 
 describe("option safety", () => {
+  it("preserves a real answer even when the native option has an empty value", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="CA">Canada</option>
+        <option value="" selected>Prefer not to say</option>
+      </select>`;
+    const field = extractFields()[0]!;
+    const entry = { ...ready(field, "Canada"), selectedOptionValue: "CA" };
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("select")!.selectedIndex).toBe(1);
+  });
+
+  it("does not verify a reused option ID after the displayed country changes", async () => {
+    document.body.innerHTML = `
+      <select aria-label="Country"><option value="">Choose</option>
+        <option value="42">Canada</option>
+      </select>`;
+    const entry = { ...ready(extractFields()[0]!, "Canada"), selectedOptionValue: "42" };
+    const select = document.querySelector("select")!;
+    select.onchange = () => { select.options[select.selectedIndex]!.label = "Germany"; };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+  });
+
+  it("detects a changed ARIA choice even if its data value remains the same", async () => {
+    document.body.innerHTML = `
+      <div role="listbox" aria-label="Country">
+        <div role="option" data-value="42">Canada</div>
+      </div>`;
+    const entry = { ...ready(extractFields()[0]!, "Canada"), selectedOptionValue: "42" };
+    const option = document.querySelector<HTMLElement>("[role=option]")!;
+    option.onclick = () => {
+      option.setAttribute("aria-selected", "true");
+      option.textContent = "Germany";
+    };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+  });
+
+  it.each([
+    ['data-value="Canada"', "Germany"],
+    ['data-value="DE"', "Canada"],
+    ['aria-label="I accept the terms"', "Canada"]
+  ])("never clicks a conflicting late menu row with %s", async (attributes, text) => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <input role="combobox" aria-controls="choices" aria-label="Country">
+      <div role="listbox" id="choices"></div>`;
+    const menu = document.getElementById("choices")!;
+    const entry = { ...ready(extractFields()[0]!, "Canada"), profileKey: "addresses[0].country" };
+    const clicked = vi.fn();
+    menu.addEventListener("click", clicked);
+    document.querySelector("input")!.onclick = () => {
+      menu.innerHTML = `<div role="option" ${attributes}>${text}</div>`;
+    };
+    const attempt = fillEntry(entry, direct);
+    await vi.runAllTimersAsync();
+    expect((await attempt).status).toBe("blocked");
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
   it("binds the preview to the displayed option label even when the value matches the old label", async () => {
     document.body.innerHTML = `
       <select aria-label="Country"><option value="">Choose</option>

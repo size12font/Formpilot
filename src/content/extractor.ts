@@ -21,12 +21,19 @@ const CANDIDATE_SELECTOR = [
 ].join(",");
 
 function isPlaceholderOption(option: HTMLOptionElement): boolean {
-  return !option.value.trim() || isPlaceholderText(option.label);
+  // An optional select can use an empty value for a real answer, such as
+  // “Prefer not to say”. Only an actual prompt is safe to replace.
+  if (isPlaceholderText(option.label)) return true;
+  if (option.value.trim()) return false;
+  const select = option.parentElement;
+  return option.disabled || option.hidden ||
+    (select instanceof HTMLSelectElement && select.required && select.size <= 1 && option.index === 0);
 }
 
 function isPlaceholderText(value: string): boolean {
   const text = value.trim().replace(/^[\s–—-]+|[\s.…:–—-]+$/g, "").trim();
-  return !text || /^(?:please\s+)?(?:choose|select)(?:\s+(?:(?:a|an|your|the)\s+)?(?:option|country|state|region|one))?$/i.test(text);
+  return !text || /^(?:bitte ausw[äa]hlen|selecione|seleccione|s[ée]lectionnez)$/i.test(text) ||
+    /^(?:please\s+)?(?:choose|select)(?:\s+(?:(?:a|an|your|the)\s+)?(?:option|country|state|region|one))?$/i.test(text);
 }
 
 const DEFAULT_FRAME: FrameRef = {
@@ -140,7 +147,7 @@ function hasValue(element: Element): boolean {
     if (element.value || element.validity.badInput) return true;
   }
   if (element instanceof HTMLSelectElement) {
-    const selected = element.selectedOptions[0];
+    const selected = element.options[element.selectedIndex];
     return Boolean(selected && !isPlaceholderOption(selected));
   }
   if (element instanceof HTMLTextAreaElement) return Boolean(element.value);
@@ -158,8 +165,12 @@ export function radioGroupElements(element: HTMLInputElement): HTMLInputElement[
 
 export function nativeOptions(element: HTMLSelectElement) {
   return Array.from(element.options).filter((option) =>
-    !option.disabled && !option.closest("optgroup[disabled],[hidden]") && !isPlaceholderOption(option)
+    option.value.trim() && !option.disabled && !option.closest("optgroup[disabled],[hidden]") && !isPlaceholderOption(option)
   ).map((option) => ({ value: option.value, text: option.label.trim(), element: option }));
+}
+
+export function radioLabel(radio: HTMLInputElement): string {
+  return resolveLabel(radio, domRootFor(radio), "") || radio.value;
 }
 
 export function radioOptions(element: HTMLInputElement) {
@@ -167,7 +178,7 @@ export function radioOptions(element: HTMLInputElement) {
     .filter((radio) => isInteractable(radio) && isVisible(radio) && safeActivation(radio))
     .map((radio) => ({
       value: radio.value,
-      text: elementText(radio.labels?.[0] ?? null) || radio.value,
+      text: radioLabel(radio),
       element: radio
     }));
 }
@@ -208,19 +219,23 @@ function ariaOptionValue(option: HTMLElement): string {
   return option.getAttribute("data-value") || option.getAttribute("aria-label") || option.textContent?.trim() || "";
 }
 
-export function ariaSelection(element: Element): string | undefined {
+function ariaOptionText(option: HTMLElement): string {
+  return option.textContent?.trim() || option.getAttribute("aria-label") || "";
+}
+
+export function ariaSelection(element: Element): { value: string; text?: string } | undefined {
   if (element.matches("[role='radiogroup'],[role='listbox'],[role='combobox']")) {
     const selected = ownedOptions(element).find((option) =>
       option.matches("[aria-selected='true' i],[aria-checked='true' i]")
     );
-    if (selected) return ariaOptionValue(selected);
+    if (selected) return { value: ariaOptionValue(selected), text: ariaOptionText(selected) };
   }
   const value = element.getAttribute("data-value") || element.getAttribute("aria-valuetext");
-  if (value) return value;
+  if (value) return { value };
   // A select-only combobox may render the current value as plain button text.
   if (element.matches("[role='combobox']:not(input)") && !element.querySelector("[role='option']")) {
     const text = element.textContent?.trim();
-    if (text && !isPlaceholderText(text) && text !== element.getAttribute("aria-label")) return text;
+    if (text && !isPlaceholderText(text) && text !== element.getAttribute("aria-label")) return { value: text };
   }
   return undefined;
 }
@@ -235,7 +250,7 @@ export function ariaOptions(element: HTMLElement) {
     )
     .map((option) => ({
       value: ariaOptionValue(option),
-      text: option.textContent?.trim() || option.getAttribute("aria-label") || "",
+      text: ariaOptionText(option),
       element: option
     }));
 }

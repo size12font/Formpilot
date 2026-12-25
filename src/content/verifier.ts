@@ -1,4 +1,4 @@
-import { ariaSelection, radioGroupElements, resolveFieldElement } from "./extractor";
+import { ariaSelection, radioGroupElements, radioLabel, resolveFieldElement } from "./extractor";
 import { domRootFor } from "./domRoots";
 import type {
   FillPlanEntry,
@@ -6,31 +6,42 @@ import type {
   VerifyResult
 } from "../shared/types";
 
-function readValue(element: Element): string {
+interface Checkpoint extends VerifyCheckpoint {
+  optionLabel?: string;
+}
+
+function readValue(element: Element): Pick<Checkpoint, "actual" | "optionLabel"> {
   if (element instanceof HTMLInputElement) {
-    if (element.type === "checkbox") return element.checked ? element.value || "true" : "";
+    if (element.type === "checkbox") return { actual: element.checked ? element.value || "true" : "" };
     if (element.type === "radio") {
-      return radioGroupElements(element).find((radio) => radio.checked)?.value ?? "";
+      const checked = radioGroupElements(element).find((radio) => radio.checked);
+      return checked ? { actual: checked.value, optionLabel: radioLabel(checked) } : { actual: "" };
     }
-    return element.value;
+    return { actual: element.value };
   }
-  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-    return element.value;
+  if (element instanceof HTMLSelectElement) {
+    return { actual: element.value, optionLabel: element.options[element.selectedIndex]?.label.trim() || element.value };
   }
+  if (element instanceof HTMLTextAreaElement) return { actual: element.value };
   if (element instanceof HTMLElement && element.getAttribute("contenteditable") === "true") {
-    return element.textContent?.trim() ?? "";
+    return { actual: element.textContent?.trim() ?? "" };
   }
-  return ariaSelection(element) ?? "";
+  const selected = ariaSelection(element);
+  return {
+    actual: selected?.value ?? "",
+    ...(selected?.text !== undefined && { optionLabel: selected.text || selected.value })
+  };
 }
 
 function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
-function semanticallyEqual(entry: FillPlanEntry, actual: string): boolean {
-  // Native values are identifiers. A different option can have the old
-  // display text as its value, or differ from the intended ID only by case.
-  if (entry.selectedOptionValue !== undefined) return actual === entry.selectedOptionValue;
+function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel }: Checkpoint): boolean {
+  // Replacing the options can reuse an ID for a different answer.
+  if (entry.selectedOptionValue !== undefined) {
+    return actual === entry.selectedOptionValue && optionLabel === entry.value;
+  }
   if (entry.transform.startsWith("phone:")) {
     const digits = entry.value.replace(/\D/g, "");
     return Boolean(digits) && actual.replace(/\D/g, "") === digits;
@@ -64,16 +75,16 @@ function validity(element: Element): { valid: boolean; errorText?: string | unde
   return { valid, ...(error ? { errorText: error } : {}) };
 }
 
-function checkpoint(entry: FillPlanEntry, phase: VerifyCheckpoint["phase"]): VerifyCheckpoint {
+function checkpoint(entry: FillPlanEntry, phase: VerifyCheckpoint["phase"]): Checkpoint {
   const element = resolveFieldElement(entry.fieldId);
   if (!element?.isConnected) {
     return { phase, actual: "", connected: false, valid: false };
   }
-  const actual = readValue(element);
+  const value = readValue(element);
   const state = validity(element);
   return {
     phase,
-    actual,
+    ...value,
     connected: true,
     valid: state.valid,
     ...(state.errorText ? { errorText: state.errorText } : {})
@@ -82,7 +93,7 @@ function checkpoint(entry: FillPlanEntry, phase: VerifyCheckpoint["phase"]): Ver
 
 function resultFromCheckpoint(
   entry: FillPlanEntry,
-  current: VerifyCheckpoint,
+  current: Checkpoint,
   checkpoints?: VerifyCheckpoint[]
 ): VerifyResult {
   const expected = entry.selectedOptionValue ?? entry.value;
@@ -106,7 +117,7 @@ function resultFromCheckpoint(
       ...(checkpoints ? { checkpoints } : {})
     };
   }
-  if (semanticallyEqual(entry, current.actual)) {
+  if (semanticallyEqual(entry, current)) {
     return {
       fieldId: entry.fieldId,
       status: "ok",
@@ -139,7 +150,7 @@ export async function verifyEntriesLifecycle(
   options: { settleMs?: number; retentionMs?: number } = {}
 ): Promise<VerifyResult[]> {
   const ready = entries.filter((entry) => entry.status === "ready");
-  const histories = new Map<string, VerifyCheckpoint[]>();
+  const histories = new Map<string, Checkpoint[]>();
   ready.forEach((entry) => histories.set(entry.fieldId, [checkpoint(entry, "immediate")]));
   await wait(options.settleMs ?? 300);
   ready.forEach((entry) => histories.get(entry.fieldId)?.push(checkpoint(entry, "settled")));
