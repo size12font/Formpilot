@@ -26,8 +26,8 @@ export function countryIso2(value: string): string {
   if (ISO2_CODES.has(upper)) return upper;
   const target = normalize(trimmed);
   for (const code of ISO2_CODES) {
-    const names = [COUNTRY_NAMES[code]?.en, ...Object.values(COUNTRY_NAMES[code] ?? {})].filter(Boolean);
-    if (names.some((name) => normalize(name!) === target)) return code;
+    const names = [...Object.values(COUNTRY_NAMES[code] ?? {}), ...(COUNTRY_ALIASES[code] ?? [])];
+    if (names.some((name) => normalize(name) === target)) return code;
     const display = EN_DISPLAY_NAMES?.of(code);
     if (display && normalize(display) === target) return code;
   }

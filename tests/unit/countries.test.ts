@@ -9,6 +9,21 @@ describe("country semantics", () => {
     expect(countryIso2(name)).toBe(code);
   });
 
+  it.each([
+    ["  uk ", "GB"], ["Great Britain", "GB"], ["usa", "US"],
+    ["United States of America", "US"], ["UAE", "AE"],
+    ["Korea, Republic of", "KR"], ["Czech Republic", "CZ"]
+  ])("accepts the same alias in the profile as on the page: %s", (alias, code) => {
+    expect(countryIso2(alias)).toBe(code);
+  });
+
+  it("offers canonical and localized options for a profile alias", () => {
+    expect(countryCandidates("USA", "de-DE")).toEqual(
+      expect.arrayContaining(["USA", "US", "United States", "Vereinigte Staaten"])
+    );
+    expect(countryIso2("USA territory")).toBe("");
+  });
+
   it("does not fabricate a code for unknown labels", () => {
     expect(countryIso2("Not a country")).toBe("");
     expect(countryCandidates("Not a country", "en")).toEqual(["Not a country"]);
