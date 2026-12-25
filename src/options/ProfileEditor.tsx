@@ -139,24 +139,24 @@ export function ProfileEditor() {
     saving.current = true;
     setError("");
     try {
-      const result = await saveProfile(next, settings, passphrase, original);
+      const { status, ...revision } = await saveProfile(next, settings, passphrase, original);
       if (request !== generation.current) return;
-      if (result === "changed") {
+      if (status === "changed") {
         setError("Another tab changed your profile. Export your edits before reloading this page.");
         return;
       }
       setDirty(false);
-      if (result === "locked") {
+      if (status === "locked") {
         await reload();
         setStatus("Saved. Unlock your profile to use it in this session.");
         return;
       }
       replaceDraft(next);
-      setOriginal({ settings, profile: next, locked: false, interrupted: false });
+      setOriginal({ settings, profile: next, ...revision, locked: false, interrupted: false });
       setStatus(flattenProfile(next).length
         ? "Saved. Open FormPilot on a form to preview your details."
         : "Saved. Add at least one detail before previewing a form.");
-      if (result === "session-error") {
+      if (status === "session-error") {
         setError("Saved locally. Restart Chrome to clear the previous passphrase from memory.");
       }
     } catch {
@@ -175,8 +175,9 @@ export function ProfileEditor() {
     try {
       const unlocked = await unlockProfile(passphrase);
       if (request !== generation.current) return;
-      replaceDraft(unlocked);
-      setOriginal({ settings, profile: unlocked, locked: false, interrupted: false });
+      replaceDraft(unlocked.profile);
+      setSettings(unlocked.settings);
+      setOriginal({ ...unlocked, locked: false, interrupted: false });
       setMode("edit");
       setStatus("Unlocked for this Chrome session.");
     } catch {

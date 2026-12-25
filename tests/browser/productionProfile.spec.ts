@@ -1,5 +1,42 @@
 import { expect, fill, focusButton, requestCount, test } from "./fixtures";
 
+test("a stale editor cannot turn off encryption after a passphrase change", async ({ context, extensionId }) => {
+  const editor = await context.newPage();
+  const url = `chrome-extension://${extensionId}/options.html`;
+  await editor.goto(url);
+  const name = editor.getByLabel("Given name", { exact: true });
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  async function choosePassphrase(phrase: string) {
+    await editor.getByLabel("New passphrase").fill(phrase);
+    await editor.getByLabel("Confirm passphrase").fill(phrase);
+    await save.click();
+    await expect(editor.getByRole("status")).toContainText("Saved.");
+    await expect(editor.getByLabel("New passphrase")).toHaveValue("");
+  }
+  await name.fill("Taylor");
+  await editor.getByLabel("Encrypt local profile").check();
+  await choosePassphrase(crypto.randomUUID());
+  const stale = await context.newPage();
+  await stale.goto(url);
+  await stale.getByLabel("Encrypt local profile").uncheck();
+  const replacement = crypto.randomUUID();
+  await choosePassphrase(replacement);
+  await stale.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(stale.getByRole("alert")).toContainText("Another tab changed");
+  expect(await stale.evaluate(async () => (await chrome.storage.local.get("profile")).profile)).toBeUndefined();
+
+  await editor.getByRole("button", { name: "Lock profile" }).click();
+  await expect(stale.getByLabel("Passphrase", { exact: true })).toBeVisible();
+  await editor.getByLabel("Passphrase", { exact: true }).fill(replacement);
+  await editor.getByRole("button", { name: "Unlock profile" }).click();
+  await expect(name).toHaveValue("Taylor");
+  await name.fill("Avery");
+  await save.click();
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  await editor.reload();
+  await expect(name).toHaveValue("Avery");
+});
+
 test("a clean install can save one field, edit a preview once, and delete its local data", async ({
   context, extensionId, openTarget
 }) => {

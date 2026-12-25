@@ -101,7 +101,7 @@ it("ignores a late successful save result after a deletion", async () => {
   await vi.waitFor(() => expect(document.querySelector("fieldset")).not.toBeNull());
   await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); });
   await changed("local", PROFILE_KEY);
-  await act(async () => { save.resolve("saved"); });
+  await act(async () => { save.resolve({ status: "saved" }); });
   expect(document.querySelector<HTMLInputElement>("fieldset input")?.value).toBe("");
   expect(document.body.textContent).not.toContain("Saved.");
 });

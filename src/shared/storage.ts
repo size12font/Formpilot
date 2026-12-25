@@ -74,13 +74,13 @@ function readPlaintext(plaintext: unknown, interrupted: boolean) {
 interface ProfileSnapshot {
   profile: Profile | undefined;
   settings: Settings;
-  lockedVersion?: string;
+  encryptedVersion?: string;
 }
 
 function changed(expected: ProfileSnapshot, current: ProfileSnapshot): boolean {
-  // Both profiles have been parsed in schema order. A locked editor has only
-  // the random IV, which changes with every encrypted save.
-  return expected.lockedVersion !== current.lockedVersion ||
+  // A passphrase change leaves the decrypted fields and settings identical.
+  // Each encrypted write has its own IV, even when both tabs are unlocked.
+  return expected.encryptedVersion !== current.encryptedVersion ||
     expected.settings.encryptionEnabled !== current.settings.encryptionEnabled ||
     expected.settings.simulateTyping !== current.settings.simulateTyping ||
     JSON.stringify(expected.profile) !== JSON.stringify(current.profile);
@@ -91,7 +91,7 @@ export async function loadProfile(): Promise<ProfileSnapshot & { locked: boolean
   if (settings.encryptionEnabled && encrypted) {
     const passphrase = await sessionPassphrase();
     const profile = passphrase ? await decryptProfile(encrypted, passphrase) : undefined;
-    return { settings, profile, locked: !profile, interrupted: false, ...(!profile && { lockedVersion: encrypted.iv }) };
+    return { settings, profile, locked: !profile, interrupted: false, encryptedVersion: encrypted.iv };
   }
   const interrupted = settings.encryptionEnabled;
   return { settings, profile: readPlaintext(plaintext, interrupted), locked: false, interrupted };
@@ -108,14 +108,14 @@ export async function withProfileLock<T>(action: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request("formpilot-profile", action) : action();
 }
 
-export function unlockProfile(passphrase: string): Promise<Profile> {
+export function unlockProfile(passphrase: string) {
   return withProfileLock(async () => {
     const { settings, encrypted } = await readStoredProfile();
     if (!settings.encryptionEnabled || !encrypted) throw new Error("No encrypted profile.");
     const profile = await decryptProfile(encrypted, passphrase);
     if (!profile) throw new Error("Unable to unlock profile.");
     await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
-    return profile;
+    return { profile, settings, encryptedVersion: encrypted.iv };
   });
 }
 
@@ -132,7 +132,7 @@ export function saveProfile(
   settings?: Settings,
   newPassphrase?: string,
   expected?: ProfileSnapshot
-): Promise<"saved" | "locked" | "session-error" | "changed"> {
+): Promise<{ status: "saved" | "locked" | "session-error" | "changed"; encryptedVersion?: string }> {
   return withProfileLock(async () => {
     const next = parseProfile(profile);
     const stored = await readStoredProfile();
@@ -146,7 +146,11 @@ export function saveProfile(
     } else {
       current = readPlaintext(stored.plaintext, stored.settings.encryptionEnabled);
     }
-    if (expected && changed(expected, { profile: current, settings: stored.settings })) return "changed";
+    if (expected && changed(expected, {
+      profile: current,
+      settings: stored.settings,
+      ...(stored.settings.encryptionEnabled && stored.encrypted && { encryptedVersion: stored.encrypted.iv })
+    })) return { status: "changed" };
 
     if (newPassphrase) passphrase = newPassphrase;
     if (target.encryptionEnabled && !passphrase?.trim()) {
@@ -166,16 +170,16 @@ export function saveProfile(
         await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
       } catch {
         await clearPassphrase().catch(() => {});
-        return "locked";
+        return { status: "locked" };
       }
     } else {
       try {
         await clearPassphrase();
       } catch {
-        return "session-error";
+        return { status: "session-error" };
       }
     }
-    return "saved";
+    return { status: "saved", ...(encrypted && { encryptedVersion: encrypted.iv }) };
   });
 }
 

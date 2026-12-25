@@ -85,7 +85,7 @@ describe("profile lifecycle", () => {
     expect(session.data[SESSION_PASSPHRASE_KEY]).toBeUndefined();
     await expect(saveProfile(cloneEmptyProfile(), DEFAULT_SETTINGS)).rejects.toThrow("Unlock");
     await expect(saveProfile(cloneEmptyProfile(), encrypted, "other")).rejects.toThrow("Unlock");
-    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+    expect((await unlockProfile(passphrase)).profile).toEqual(QA_PROFILE);
     await saveProfile(QA_PROFILE, DEFAULT_SETTINGS);
     expect(local.data[PROFILE_KEY]).toEqual(QA_PROFILE);
     expect(local.data[ENCRYPTED_PROFILE_KEY]).toBeUndefined();
@@ -107,7 +107,7 @@ describe("profile lifecycle", () => {
     session.data[SESSION_PASSPHRASE_KEY] = "outdated";
     expect(await loadProfile()).toMatchObject({ locked: true, profile: undefined });
     await expect(saveProfile(cloneEmptyProfile(), DEFAULT_SETTINGS)).rejects.toThrow("Unlock");
-    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+    expect((await unlockProfile(passphrase)).profile).toEqual(QA_PROFILE);
   });
 
   it("preserves interrupted legacy saves for recovery in settings only", async () => {
@@ -123,11 +123,22 @@ describe("profile lifecycle", () => {
     const original = await loadProfile();
     const updated = { ...QA_PROFILE, work: { company: "Updated" } };
     await saveProfile(updated);
-    expect(await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", original)).toBe("changed");
+    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", original)).status).toBe("changed");
     expect(await getProfile()).toEqual(updated);
     const beforeEncryption = await loadProfile();
     await saveProfile(updated, encrypted, passphrase);
-    expect(await saveProfile(updated, DEFAULT_SETTINGS, "", beforeEncryption)).toBe("changed");
+    expect((await saveProfile(updated, DEFAULT_SETTINGS, "", beforeEncryption)).status).toBe("changed");
+    expect(local.data[PROFILE_KEY]).toBeUndefined();
+  });
+
+  it("rejects stale deletion and encryption changes after a passphrase-only update", async () => {
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    const stale = await loadProfile();
+    await saveProfile(QA_PROFILE, encrypted, "replacement synthetic phrase");
+    const current = local.data[ENCRYPTED_PROFILE_KEY];
+    expect(await deleteProfile(stale)).toBe("changed");
+    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", stale)).status).toBe("changed");
+    expect(local.data[ENCRYPTED_PROFILE_KEY]).toEqual(current);
     expect(local.data[PROFILE_KEY]).toBeUndefined();
   });
 
@@ -136,19 +147,19 @@ describe("profile lifecycle", () => {
     await saveProfile(QA_PROFILE);
     local.remove.mockRejectedValueOnce(new Error("interrupted cleanup"));
     session.set.mockRejectedValueOnce(new Error("session unavailable"));
-    expect(await saveProfile(large, encrypted, passphrase)).toBe("locked");
+    expect((await saveProfile(large, encrypted, passphrase)).status).toBe("locked");
     expect(local.data[PROFILE_KEY]).toBeNull();
     expect(await getProfile()).toBeUndefined();
-    expect(await unlockProfile(passphrase)).toEqual(large);
+    expect((await unlockProfile(passphrase)).profile).toEqual(large);
   });
 
   it("removes the old passphrase if the session cannot store its replacement", async () => {
     await saveProfile(QA_PROFILE, encrypted, passphrase);
     session.set.mockRejectedValueOnce(new Error("quota"));
-    expect(await saveProfile(QA_PROFILE, encrypted, "another synthetic test")).toBe("locked");
+    expect((await saveProfile(QA_PROFILE, encrypted, "another synthetic test")).status).toBe("locked");
     expect(session.data[SESSION_PASSPHRASE_KEY]).toBeUndefined();
     expect(await getProfile()).toBeUndefined();
-    expect(await unlockProfile("another synthetic test")).toEqual(QA_PROFILE);
+    expect((await unlockProfile("another synthetic test")).profile).toEqual(QA_PROFILE);
   });
 
   it("removes local personal data and mappings without clearing unrelated keys", async () => {
@@ -350,6 +361,6 @@ describe("profile editor", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     await act(async () => { document.querySelector<HTMLButtonElement>("details .danger")!.click(); });
     expect(confirm).toHaveBeenCalledOnce();
-    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+    expect((await unlockProfile(passphrase)).profile).toEqual(QA_PROFILE);
   });
 });
