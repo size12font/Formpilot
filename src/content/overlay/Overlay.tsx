@@ -1,219 +1,239 @@
 import { render } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { highlightField } from "../highlight";
 import type { FillPlan, FillPlanEntry, MappingCorrection, VerifyResult } from "../../shared/types";
 
-interface OverlayProps {
+export interface OverlayProps {
   plan: FillPlan;
-  profileKeys: string[];
+  profileFields: Array<{ key: string; label: string }>;
   onCancel: () => void;
   onFill: (entries: FillPlanEntry[]) => Promise<VerifyResult[]>;
   onSave: (corrections: MappingCorrection[]) => Promise<void>;
-  onHighlight?: ((fieldId: string | null) => void) | undefined;
-  onCorrect?: ((correction: MappingCorrection) => Promise<FillPlanEntry>) | undefined;
+  onHighlight: (fieldId: string | null) => void;
+  onCorrect: (correction: MappingCorrection) => Promise<FillPlanEntry | null>;
 }
 
 interface RowState extends FillPlanEntry {
   enabled: boolean;
   edited: boolean;
+  result?: VerifyResult["status"] | undefined;
 }
 
-function statusLabel(entry: FillPlanEntry, result?: VerifyResult): string {
-  if (result) return result.status;
-  if (entry.status === "skipped-sensitive") return "locked";
-  if (entry.status === "skipped-prefilled") return "prefilled";
-  if (entry.status === "low-confidence") return "review";
-  if (entry.status === "unresolved-option") return "option";
-  if (entry.status === "blocked") return entry.blockReason ?? "blocked";
-  return "ready";
+const outcomes = {
+  ok: "Filled",
+  cleared: "Page cleared it",
+  mismatch: "Value changed",
+  failed: "Could not verify",
+  invalid: "Check format",
+  detached: "Field removed",
+  blocked: "Skipped",
+  unsupported: "Fill manually"
+};
+
+function statusLabel(row: RowState): string {
+  if (row.result) return outcomes[row.result];
+  if (row.status === "skipped-sensitive") return "Protected";
+  if (row.status === "skipped-prefilled") return "Already filled";
+  if (row.status === "blocked") return "Fill manually";
+  if (row.status === "low-confidence") return "Choose a field";
+  if (row.status === "unresolved-option") return "No matching option";
+  if (!row.value.trim()) return "Empty";
+  return row.enabled ? "Ready" : "Skipped";
 }
 
 function Overlay(props: OverlayProps) {
-  const [rows, setRows] = useState<RowState[]>(
-    props.plan.entries.map((entry) => ({
-      ...entry,
-      enabled: entry.status === "ready",
-      edited: false
-    }))
-  );
-  const [results, setResults] = useState<VerifyResult[]>([]);
+  const [rows, setRows] = useState<RowState[]>(props.plan.entries.map((entry) => ({
+    ...entry, enabled: entry.status === "ready", edited: false
+  })));
   const [busy, setBusy] = useState(false);
+  const summary = useRef<HTMLParagraphElement>(null);
+  const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
+  const forms = props.plan.forms ?? [];
   const [selectedFormKey, setSelectedFormKey] = useState(
-    props.plan.selectedFormKey ?? props.plan.forms?.[0]?.key ?? "document"
+    props.plan.selectedFormKey ?? forms[0]?.key
   );
-  const visibleRows = rows.filter(
-    (row) => !props.plan.forms || (row.formKey ?? "document") === selectedFormKey
+  const visibleRows = rows.filter((row) => !selectedFormKey || row.formKey === selectedFormKey);
+  const selected = visibleRows.filter((row) =>
+    row.enabled && row.status === "ready" && row.value.trim() && row.result !== "ok"
   );
-  const fillableCount = visibleRows.filter(
-    (row) => row.enabled && row.status === "ready"
-  ).length;
-  const hasCorrections = rows.some((row) => row.edited);
-
-  const resultById = useMemo(
-    () => new Map(results.map((result) => [result.fieldId, result])),
-    [results]
-  );
+  const corrections = visibleRows.filter((row) => row.edited && row.status === "ready");
 
   const updateRow = (fieldId: string, patch: Partial<RowState>) => {
-    setRows((current) =>
-      current.map((row) =>
-        row.fieldId === fieldId ? { ...row, ...patch, edited: true } : row
-      )
-    );
+    setNotice(undefined);
+    setRows((current) => current.map((row) =>
+      row.fieldId === fieldId ? { ...row, ...patch, result: undefined } : row
+    ));
   };
 
   const correctProfileKey = async (row: RowState, profileKey: string) => {
-    if (!props.onCorrect) {
-      updateRow(row.fieldId, { profileKey });
-      return;
+    setBusy(true);
+    try {
+      const entry = await props.onCorrect({ fieldId: row.fieldId, profileKey, transform: "none" });
+      if (!entry) throw new Error("Preview unavailable");
+      updateRow(row.fieldId, {
+        selectedOptionValue: undefined, warning: undefined,
+        ...entry, enabled: entry.status === "ready", edited: true
+      });
+    } catch {
+      setNotice({ message: "Could not update this field. Open a new preview.", error: true });
+    } finally {
+      setBusy(false);
     }
-    const recomputed = await props.onCorrect({
-      fieldId: row.fieldId,
-      profileKey,
-      transform: row.transform
-    });
-    setRows((current) =>
-      current.map((candidate) =>
-        candidate.fieldId === row.fieldId
-          ? {
-              ...candidate,
-              ...recomputed,
-              enabled: recomputed.status === "ready",
-              edited: true
-            }
-          : candidate
-      )
-    );
   };
 
   const fill = async () => {
     setBusy(true);
-    const selected = visibleRows.filter((row) => row.enabled && row.status === "ready");
-    const verifyResults = await props.onFill(selected);
-    setResults(verifyResults);
-    setBusy(false);
+    setNotice({ message: "Filling and checking the selected fields…" });
+    try {
+      const results = await props.onFill(selected);
+      if (!results?.length) throw new Error("Preview unavailable");
+      const statuses = new Map(results.map(({ fieldId, status }) => [fieldId, status]));
+      const count = selected.filter((row) => statuses.get(row.fieldId) === "ok").length;
+      const left = selected.length - count;
+      setRows((current) => current.map((row) => {
+        if (!selected.includes(row)) return row;
+        const result = statuses.get(row.fieldId) ?? "failed";
+        return { ...row, result, enabled: false, edited: result !== "ok" && row.edited };
+      }));
+      setNotice(left
+        ? { message: `Verified ${count} of ${selected.length}. Check the flagged fields on the page.`, error: true }
+        : { message: `Filled and verified ${count} ${count === 1 ? "field" : "fields"}. Review the page before submitting.` }
+      );
+    } catch {
+      setNotice({ message: "Could not confirm the fill. Check the page and open a new preview.", error: true });
+    } finally {
+      setBusy(false);
+      if (document.activeElement === document.body) summary.current?.focus({ preventScroll: true });
+    }
   };
 
   const save = async () => {
     setBusy(true);
-    await props.onSave(
-      rows
-        .filter((row) => row.edited)
-        .map((row) => ({
-          fieldId: row.fieldId,
-          profileKey: row.profileKey,
-          transform: row.transform,
-          valueOverride: row.value
-        }))
-    );
-    setRows((current) => current.map((row) => ({ ...row, edited: false })));
-    setBusy(false);
+    try {
+      await props.onSave(corrections.map(({ fieldId, profileKey, transform }) => ({
+        fieldId, profileKey, transform
+      })));
+      setRows((current) => current.map((row) =>
+        corrections.includes(row) ? { ...row, edited: false } : row
+      ));
+      setNotice({ message: "Saved the field matches for this form. Edited values apply once." });
+    } catch {
+      setNotice({ message: "Could not save the matches. Open a new preview and try again.", error: true });
+    } finally {
+      setBusy(false);
+    }
   };
 
+  const guidance = selected.length
+    ? "Only checked fields will be filled. You decide when to submit."
+    : visibleRows.some((row) => row.status === "ready" && !row.result)
+      ? "Select a field with a value to fill it."
+      : "No fields selected. Review the matches or open a new preview on the next step.";
+
   return (
-    <section class="fp-panel" aria-label="FormPilot preview">
+    <section class="fp-panel" role="dialog" aria-label="FormPilot preview"
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Escape" && !event.isComposing) {
+          event.preventDefault();
+          props.onCancel();
+        }
+      }}
+      onKeyUp={(event) => event.stopPropagation()}
+    >
       <header class="fp-header">
         <div>
           <h2>FormPilot</h2>
-          <p>{props.plan.visionUsed ? "Vision + DOM" : "DOM mapping"}</p>
+          <p>{forms.length === 1 ? forms[0]?.label : "Review your matches"}</p>
         </div>
-        <button class="fp-icon" type="button" onClick={props.onCancel} aria-label="Close">
-          x
-        </button>
+        <button class="fp-icon" type="button" onClick={props.onCancel} aria-label="Close preview">×</button>
       </header>
-
       <div class="fp-rows">
-        {props.plan.forms && props.plan.forms.length > 1 ? (
+        {forms.length > 1 && (
           <label class="fp-form-select">
             Form
-            <select
-              value={selectedFormKey}
-              onChange={(event) =>
-                setSelectedFormKey((event.currentTarget as HTMLSelectElement).value)
-              }
-            >
-              {props.plan.forms.map((form) => (
-                <option value={form.key} key={form.key}>
-                  {form.label} ({form.fieldCount})
-                </option>
+            <select value={selectedFormKey} disabled={busy} onChange={(event) => {
+              setSelectedFormKey(event.currentTarget.value);
+              setNotice(undefined);
+            }}>
+              {forms.map((form) => (
+                <option value={form.key} key={form.key}>{form.label} ({form.fieldCount})</option>
               ))}
             </select>
           </label>
-        ) : null}
-        {visibleRows.map((row) => {
-          const locked = row.status === "skipped-sensitive" || row.status === "blocked";
-          const disabled = locked || row.status === "skipped-prefilled";
-          const result = resultById.get(row.fieldId);
+        )}
+        {visibleRows.map((row, index) => {
+          const label = row.label || `Field ${index + 1}`;
+          const locked = row.status.startsWith("skipped-") || row.status === "blocked";
+          const disabled = busy || row.result === "ok";
+          const status = statusLabel(row);
+          if (locked) return (
+            <div class="fp-row fp-protected" key={row.fieldId}>
+              <span>{label}</span><span>{status}</span>
+            </div>
+          );
           return (
             <article
-              class={`fp-row fp-${result?.status ?? row.status}`}
+              class={`fp-row fp-${row.result ?? row.status}`}
               key={row.fieldId}
-              onMouseEnter={() =>
-                props.onHighlight ? props.onHighlight(row.fieldId) : highlightField(row.fieldId)
-              }
-              onMouseLeave={() =>
-                props.onHighlight ? props.onHighlight(null) : highlightField(null)
-              }
+              onMouseEnter={() => props.onHighlight(row.fieldId)}
+              onMouseLeave={() => props.onHighlight(null)}
+              onFocusIn={() => props.onHighlight(row.fieldId)}
+              onFocusOut={() => props.onHighlight(null)}
             >
               <label class="fp-check">
                 <input
                   type="checkbox"
                   checked={row.enabled}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateRow(row.fieldId, {
-                      enabled: (event.currentTarget as HTMLInputElement).checked
-                    })
-                  }
+                  disabled={disabled || row.status !== "ready"}
+                  onChange={(event) => updateRow(row.fieldId, { enabled: event.currentTarget.checked })}
                 />
-                <span>{row.label || row.fieldId}</span>
+                <span>{label}</span>
               </label>
-              <input
+              {row.status === "ready" && <input
                 class="fp-value"
+                aria-label={`Value for ${label}`}
+                aria-describedby={`status-${index}`}
+                autoComplete="off"
+                spellcheck={false}
                 value={row.value}
-                disabled={locked || row.status !== "ready"}
-                onInput={(event) =>
-                  updateRow(row.fieldId, {
-                    value: (event.currentTarget as HTMLInputElement).value
-                  })
-                }
-              />
+                disabled={disabled}
+                readOnly={Boolean(row.selectedOptionValue)}
+                onInput={(event) => updateRow(row.fieldId, { value: event.currentTarget.value })}
+              />}
+              {row.warning && <p class="fp-warning">
+                {row.warning === "too-long" ? "Too long for this field. Enter a shorter value on the page." : "Check the format before filling."}
+              </p>}
               <div class="fp-meta">
                 <select
+                  aria-label={`Profile field for ${label}`}
                   value={row.profileKey}
-                  disabled={locked}
-                  onChange={(event) => {
-                    void correctProfileKey(
-                      row,
-                      (event.currentTarget as HTMLSelectElement).value
-                    );
-                  }}
+                  disabled={disabled}
+                  onChange={(event) => void correctProfileKey(row, event.currentTarget.value)}
                 >
-                  <option value="SKIP">SKIP</option>
-                  {props.profileKeys.map((key) => (
+                  <option value="SKIP">Skip this field</option>
+                  {props.profileFields.map(({ key, label }) => (
                     <option value={key} key={key}>
-                      {key}
+                      {key === row.profileKey && row.transform === "name:full" ? "Full name" : label}
                     </option>
                   ))}
                 </select>
-                <span>{statusLabel(row, result)}</span>
+                <span id={`status-${index}`}>{status}</span>
               </div>
             </article>
           );
         })}
       </div>
-
+      <p ref={summary} tabIndex={-1} role="status" aria-live="polite" class={notice?.error ? "fp-message fp-error" : "fp-message"}>
+        {notice?.message ?? guidance}
+      </p>
       <footer class="fp-actions">
-        <button type="button" onClick={props.onCancel}>
-          Cancel
-        </button>
-        {hasCorrections ? (
-          <button type="button" onClick={save} disabled={busy}>
-            Save corrections
-          </button>
-        ) : null}
-        <button class="fp-primary" type="button" onClick={fill} disabled={busy || fillableCount === 0}>
-          Fill ({fillableCount})
+        <button type="button" onClick={props.onCancel}>Close</button>
+        {corrections.length > 0 && (
+          <button type="button" onClick={save} disabled={busy}>Save matches</button>
+        )}
+        <button class="fp-primary" type="button" onClick={fill} disabled={busy || !selected.length}>
+          Fill ({selected.length})
         </button>
       </footer>
     </section>
@@ -227,7 +247,7 @@ const STYLE = `
     top: 16px;
     right: 16px;
     z-index: 2147483647;
-    width: min(360px, calc(100vw - 32px));
+    width: min(368px, calc(100vw - 32px));
     max-height: calc(100vh - 32px);
     display: flex;
     flex-direction: column;
@@ -236,7 +256,7 @@ const STYLE = `
     background: #ffffff;
     border: 1px solid #d1d5db;
     box-shadow: 0 18px 50px rgba(17, 24, 39, 0.2);
-    border-radius: 8px;
+    border-radius: 12px;
     overflow: hidden;
   }
   .fp-header, .fp-actions {
@@ -247,9 +267,12 @@ const STYLE = `
     padding: 10px 12px;
     border-bottom: 1px solid #e5e7eb;
   }
-  .fp-actions { border-top: 1px solid #e5e7eb; border-bottom: 0; }
-  h2 { font-size: 14px; margin: 0; font-weight: 700; }
-  p { margin: 2px 0 0; color: #6b7280; font-size: 12px; }
+  .fp-header div { min-width: 0; }
+  .fp-header p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .fp-header button { flex-shrink: 0; }
+  .fp-actions { flex-wrap: wrap; border-top: 1px solid #e5e7eb; border-bottom: 0; }
+  h2 { font-size: 16px; margin: 0; font-weight: 700; }
+  p { margin: 2px 0 0; color: #475569; font-size: 12px; }
   button, input, select {
     font: inherit;
     border-radius: 6px;
@@ -262,6 +285,7 @@ const STYLE = `
   .fp-primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 700; }
   .fp-icon { width: 28px; height: 28px; padding: 0; }
   .fp-rows {
+    grid-template-columns: minmax(0, 1fr);
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
@@ -269,39 +293,57 @@ const STYLE = `
     display: grid;
     gap: 8px;
   }
-  .fp-row { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; display: grid; gap: 7px; }
+  .fp-row { min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; display: grid; gap: 7px; }
   .fp-check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; font-weight: 650; }
   .fp-check span { min-width: 0; overflow-wrap: anywhere; }
   .fp-value { width: 100%; box-sizing: border-box; padding: 7px 8px; }
   .fp-meta { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
   .fp-meta select { min-width: 0; width: 100%; padding: 6px 7px; }
   .fp-meta span { color: #4b5563; font-size: 12px; }
-  .fp-skipped-sensitive { background: #f9fafb; }
+  :focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+  .fp-row:focus-within { border-color: #2563eb; }
+  .fp-check input { margin: 2px; accent-color: #2563eb; }
+  .fp-form-select { min-width: 0; display: grid; gap: 5px; font-weight: 650; }
+  .fp-form-select select { min-width: 0; padding: 8px; }
+  .fp-protected { display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; background: #f8fafc; color: #475569; }
+  .fp-protected span:last-child { text-align: right; }
+  .fp-message { padding: 9px 12px; color: #1e40af; background: #eff6ff; margin: 0; }
+  .fp-warning { color: #92400e; }
+  .fp-ok .fp-meta span { color: #166534; }
+  .fp-error { color: #991b1b; background: #fef2f2; }
   .fp-ok { border-color: #16a34a; }
-  .fp-cleared, .fp-failed { border-color: #dc2626; }
+  .fp-cleared, .fp-failed, .fp-invalid, .fp-detached { border-color: #dc2626; }
   .fp-mismatch, .fp-unresolved-option, .fp-low-confidence { border-color: #d97706; }
 `;
 
-let host: HTMLDivElement | null = null;
-let shadow: ShadowRoot | null = null;
+let cleanup: (() => void) | undefined;
 
 export function closeOverlay(): void {
-  host?.remove();
-  host = null;
-  shadow = null;
-  highlightField(null);
+  cleanup?.();
 }
 
-export function mountOverlay(props: Omit<OverlayProps, "onCancel">): void {
+export function mountOverlay(props: OverlayProps): void {
   closeOverlay();
-  host = document.createElement("div");
+  const previous = document.activeElement;
+  const host = document.createElement("div");
   host.dataset.formpilotOverlay = "true";
-  shadow = host.attachShadow({ mode: "closed" });
+  const shadow = host.attachShadow({ mode: "closed" });
   const style = document.createElement("style");
   style.textContent = STYLE;
-  shadow.append(style);
   const root = document.createElement("div");
-  shadow.append(root);
+  shadow.append(style, root);
   document.documentElement.append(host);
+  cleanup = () => {
+    cleanup = undefined;
+    const restoreFocus = document.activeElement === host;
+    render(null, root);
+    host.remove();
+    highlightField(null);
+    if (restoreFocus && previous instanceof HTMLElement && previous.isConnected) {
+      previous.focus({ preventScroll: true });
+    }
+    props.onCancel();
+  };
   render(<Overlay {...props} onCancel={closeOverlay} />, root);
+  root.querySelector("button")?.focus({ preventScroll: true });
 }

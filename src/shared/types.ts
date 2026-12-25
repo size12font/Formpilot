@@ -211,6 +211,7 @@ export interface ActiveFillRequest {
   requestId: string;
   tabId: number;
   topDocumentId: string;
+  languages?: Record<string, string>;
   createdAt: number;
   expiresAt: number;
   fields: FieldDescriptor[];

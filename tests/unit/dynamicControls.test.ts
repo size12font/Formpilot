@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fillEntry } from "@/content/actuator";
-import { extractFields } from "@/content/extractor";
+import { clearExtractedFields, extractFields } from "@/content/extractor";
 import { verifyEntries } from "@/content/verifier";
 import type { FieldDescriptor, FillPlanEntry } from "@/shared/types";
 
@@ -37,6 +37,7 @@ describe("changes between preview and fill", () => {
     ["autocomplete", "one-time-code"],
     ["aria-label", "Card number"],
     ["readonly", ""],
+    ["maxlength", "2"],
     ["disabled", ""],
     ["aria-readonly", "true"]
   ])("leaves a field alone after its %s changes", async (attribute, value) => {
@@ -58,6 +59,18 @@ describe("changes between preview and fill", () => {
     await fillEntry(ready(fields[0]!), direct);
     await fillEntry(ready(fields[1]!), direct);
     expect([first!.value, last!.value]).toEqual(["User entry", "Autofilled"]);
+  });
+
+  it("stops a pending write as soon as a preview is retired", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<input aria-label="First name">';
+    const input = document.querySelector("input")!;
+    const pending = fillEntry(ready(extractFields()[0]!), { simulateTyping: true });
+    expect(input.value).toBe("A");
+    clearExtractedFields();
+    await vi.runAllTimersAsync();
+    expect((await pending).status).toBe("blocked");
+    expect(input.value).toBe("A");
   });
 
   it("stops simulated typing when the field changes during beforeinput", async () => {

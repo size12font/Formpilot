@@ -128,30 +128,6 @@ export const FillPlanSchema = z.object({
   forms: z.array(z.object({ key: z.string(), label: z.string(), fieldCount: z.number() })).optional(),
   selectedFormKey: z.string().optional()
 });
-const VerifyCheckpointSchema = z.object({
-  phase: z.enum(["immediate", "settled", "retained"]),
-  actual: z.string(),
-  connected: z.boolean(),
-  valid: z.boolean(),
-  errorText: z.string().optional()
-});
-const VerifyResultSchema = z.object({
-  fieldId: z.string(),
-  status: z.enum([
-    "ok",
-    "mismatch",
-    "cleared",
-    "failed",
-    "invalid",
-    "detached",
-    "blocked",
-    "unsupported"
-  ]),
-  expected: z.string(),
-  actual: z.string(),
-  message: z.string().optional(),
-  checkpoints: z.array(VerifyCheckpointSchema).optional()
-});
 const MappingCorrectionSchema = z.object({
   fieldId: z.string(),
   profileKey: z.string(),
@@ -187,9 +163,14 @@ export const MessageSchema = z.discriminatedUnion("kind", [
     pageTitle: z.string()
   }),
   z.object({ kind: z.literal("REQUEST_FILL"), tabId: z.number().optional() }),
-  z.object({ kind: z.literal("FILL_PLAN"), plan: FillPlanSchema }),
-  z.object({ kind: z.literal("SHOW_PREVIEW"), requestId: z.string(), plan: FillPlanSchema }),
-  z.object({ kind: z.literal("EXECUTE_FILL"), entries: z.array(FillPlanEntrySchema) }),
+  z.object({
+    kind: z.literal("SHOW_PREVIEW"),
+    requestId: z.string(),
+    expiresAt: z.number(),
+    plan: FillPlanSchema,
+    profileFields: z.array(z.object({ key: z.string(), label: z.string() }))
+  }),
+  z.object({ kind: z.literal("DISMISS_PREVIEW"), requestId: z.string() }),
   z.object({
     kind: z.literal("EXECUTE_REQUEST"),
     requestId: z.string(),
@@ -199,9 +180,9 @@ export const MessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("EXECUTE_FRAME"),
     requestId: z.string(),
     documentId: z.string(),
+    simulateTyping: z.boolean(),
     entries: z.array(FillPlanEntrySchema)
   }),
-  z.object({ kind: z.literal("VERIFY_RESULT"), requestId: z.string().optional(), results: z.array(VerifyResultSchema) }),
   z.object({
     kind: z.literal("SAVE_MAPPING"),
     requestId: z.string().optional(),

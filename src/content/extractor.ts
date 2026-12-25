@@ -302,6 +302,8 @@ export function resolveFieldElement(fieldId: string): Element | null {
   if (
     formOwner(element) !== snapshot.owner ||
     controlKind(element) !== descriptor.controlKind ||
+    ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) &&
+      element.maxLength !== (descriptor.maxLength ?? -1)) ||
     (element.getAttribute("autocomplete") || undefined) !== descriptor.autocomplete ||
     (element.getAttribute("placeholder") || undefined) !== descriptor.placeholder ||
     resolveLabel(element, domRootFor(element)) !== descriptor.label ||
@@ -369,7 +371,7 @@ function descriptorFor(
     ...(element.id ? { domId: element.id } : {}),
     ...(element.getAttribute("autocomplete") ? { autocomplete: element.getAttribute("autocomplete")! } : {}),
     ...(element.getAttribute("placeholder") ? { placeholder: element.getAttribute("placeholder")! } : {}),
-    ...((input?.maxLength ?? textarea?.maxLength ?? -1) > 0
+    ...((input?.maxLength ?? textarea?.maxLength ?? -1) >= 0
       ? { maxLength: input?.maxLength ?? textarea!.maxLength }
       : {}),
     ...((input?.minLength ?? textarea?.minLength ?? -1) > 0
@@ -393,10 +395,14 @@ function descriptorFor(
   return descriptor;
 }
 
-export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[] {
-  const fields: FieldDescriptor[] = [];
+export function clearExtractedFields(): void {
   elementByFieldId.clear();
   snapshotByFieldId.clear();
+}
+
+export function extractFields(frame: FrameRef = DEFAULT_FRAME): FieldDescriptor[] {
+  const fields: FieldDescriptor[] = [];
+  clearExtractedFields();
   const roots = extractionRoots();
   prepareTextIndex(roots);
   const seenRadioGroups = new Set<string>();

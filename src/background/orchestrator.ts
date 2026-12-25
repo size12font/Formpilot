@@ -1,5 +1,6 @@
 import {
   extractAllFrames,
+  forgetTab,
   registerFrameContext,
   sendToDocument,
   type FrameExtraction
@@ -13,14 +14,22 @@ import {
 import { captureViewport } from "./screenshot";
 import {
   createRequestRecord,
+  discardRequests,
   getActiveRequest,
   removeActiveRequest,
   saveActiveRequest
 } from "./requestStore";
 import { parseMessage, requestFillResponse } from "../shared/messages";
 import { sha256Hex } from "../shared/signature";
-import { getProfile } from "../shared/storage";
+import { flattenProfile } from "../shared/profile";
+import { safetyDecision } from "../shared/safety";
+import {
+  ENCRYPTED_PROFILE_KEY, PROFILE_KEY, SESSION_PASSPHRASE_KEY,
+  SETTINGS_KEY, getProfile, getSettings
+} from "../shared/storage";
 import type {
+  ActiveFillRequest,
+  FieldDescriptor,
   FillPlan,
   FillPlanEntry,
   FillDiagnostics,
@@ -34,17 +43,32 @@ async function activeTab(): Promise<chrome.tabs.Tab | null> {
   return tab?.id === undefined ? null : tab;
 }
 
-function requestId(): string {
-  return crypto.randomUUID();
+const pending = new Map<number, string>();
+
+async function dismissRequests(tabId?: number): Promise<void> {
+  const removed = await discardRequests(tabId);
+  await Promise.all(removed.map(dismissFrames));
+}
+
+async function dismissFrames(request: ActiveFillRequest): Promise<void> {
+  const documents = new Set([request.topDocumentId]);
+  for (const field of request.fields) {
+    if (field.ref) documents.add(field.ref.documentId);
+  }
+  await Promise.allSettled([...documents].map((id) =>
+    sendToDocument(request.tabId, id, { kind: "DISMISS_PREVIEW", requestId: request.requestId })
+  ));
 }
 
 async function aggregatePlan(
   extractions: FrameExtraction[],
   tab: chrome.tabs.Tab,
   profile: NonNullable<Awaited<ReturnType<typeof getProfile>>>,
-  preferredDocumentId?: string
+  preferredFrameId?: number
 ): Promise<FillPlan> {
-  const screenshot = await captureViewport(tab);
+  const canCapture = extractions.length === 1 &&
+    extractions[0]?.fields.every((field) => safetyDecision(field).action === "allow");
+  const screenshot = canCapture ? await captureViewport(tab) : undefined;
   const plans = await Promise.all(
     extractions.map((extraction) =>
       createFillPlan({
@@ -61,16 +85,18 @@ async function aggregatePlan(
   const entries = plans.flatMap((plan) =>
     plan.entries.map((entry) => ({ ...entry, signature: plan.signature }))
   );
-  const forms = plans.flatMap((plan) => plan.forms ?? []);
-  const preferred = preferredDocumentId
-    ? entries.find((entry) => entry.ref?.documentId === preferredDocumentId)?.formKey
-    : undefined;
-  const selectedFormKey =
-    preferred ??
-    plans
-      .map((plan) => plan.selectedFormKey)
-      .find((key) => Boolean(key)) ??
-    forms[0]?.key;
+  const forms = plans.flatMap((plan, index) => {
+    const frame = extractions[index]!.frame;
+    return (plan.forms ?? []).map((form, position) => {
+      const label = form.label === form.key ? `Form ${position + 1}` : form.label;
+      return { ...form, label: frame.isTop ? label : `${frame.origin} · ${label}` };
+    });
+  });
+  const available = new Set(entries.filter((entry) => entry.status === "ready").map((entry) => entry.formKey));
+  const preferred = plans.find((_, index) => extractions[index]?.frame.frameId === preferredFrameId);
+  const selectedFormKey = [preferred, ...plans].find((plan) =>
+    plan?.selectedFormKey && available.has(plan.selectedFormKey)
+  )?.selectedFormKey ?? forms[0]?.key;
   return {
     signature,
     createdAt: Date.now(),
@@ -83,110 +109,68 @@ async function aggregatePlan(
 
 async function handleFillRequest(
   tab?: chrome.tabs.Tab,
-  preferredDocumentId?: string
+  preferredFrameId?: number
 ): Promise<RequestFillResponse> {
   const targetTab = tab?.id === undefined ? await activeTab() : tab;
-  if (!targetTab?.id) {
-    return requestFillResponse(false, "No active tab.", undefined, undefined, {
-      readiness: "no-readable-document",
-      extractedFields: 0,
-      ready: 0,
-      lowConfidence: 0,
-      blocked: 0,
-      skippedSensitive: 0,
-      skippedPrefilled: 0,
-      unresolvedOption: 0,
-      frameCount: 0,
-      documentIds: [],
-      formCount: 0
-    });
-  }
-  const profile = await getProfile();
-  if (!profile) {
-    return requestFillResponse(false, "Add profile first.", undefined, undefined, {
-      readiness: "no-profile",
-      extractedFields: 0,
-      ready: 0,
-      lowConfidence: 0,
-      blocked: 0,
-      skippedSensitive: 0,
-      skippedPrefilled: 0,
-      unresolvedOption: 0,
-      frameCount: 0,
-      documentIds: [],
-      formCount: 0
-    });
-  }
-
-  const id = requestId();
-  let extractions: FrameExtraction[];
+  if (!targetTab?.id) return unavailable("No active tab.");
+  const tabId = targetTab.id;
+  const id = crypto.randomUUID();
+  pending.set(tabId, id);
   try {
-    extractions = await extractAllFrames(targetTab.id, id);
-  } catch {
-    return requestFillResponse(false, "Cannot read this page.", undefined, undefined, {
-      readiness: "no-readable-document",
-      extractedFields: 0,
-      ready: 0,
-      lowConfidence: 0,
-      blocked: 0,
-      skippedSensitive: 0,
-      skippedPrefilled: 0,
-      unresolvedOption: 0,
-      frameCount: 0,
-      documentIds: [],
-      formCount: 0
-    });
-  }
-  const fields = extractions.flatMap((extraction) => extraction.fields);
-  const top = extractions.find((extraction) => extraction.frame.isTop);
-  if (fields.length === 0) {
-    return requestFillResponse(false, "No fillable fields found.", 0, undefined, {
-      readiness: "no-fillable-fields",
-      extractedFields: 0,
-      ready: 0,
-      lowConfidence: 0,
-      blocked: 0,
-      skippedSensitive: 0,
-      skippedPrefilled: 0,
-      unresolvedOption: 0,
-      frameCount: extractions.length,
-      documentIds: extractions.map((extraction) => extraction.frame.documentId),
-      formCount: 0
-    });
-  }
-  if (!top) {
-    return requestFillResponse(false, "Top document unavailable.", fields.length, undefined, {
-      readiness: "no-readable-document",
-      extractedFields: fields.length,
-      ready: 0,
-      lowConfidence: 0,
-      blocked: 0,
-      skippedSensitive: 0,
-      skippedPrefilled: 0,
-      unresolvedOption: 0,
-      frameCount: extractions.length,
-      documentIds: extractions.map((extraction) => extraction.frame.documentId),
-      formCount: 0
-    });
-  }
+    await dismissRequests(tabId);
+    const profile = await getProfile();
+    if (!profile || !flattenProfile(profile).length) {
+      return unavailable("Open Settings to add or unlock your profile.", "no-profile");
+    }
+    if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
+    const extractions = await extractAllFrames(tabId, id);
+    const top = extractions.find((extraction) => extraction.frame.isTop);
+    if (!top) return unavailable("Open a web page with a form and try again.");
+    const fields = extractions.flatMap((extraction) => extraction.fields);
+    if (!fields.length) {
+      return unavailable("No fields found. Open the form or its next step and try again.", "no-fillable-fields", extractions);
+    }
 
-  const plan = await aggregatePlan(extractions, targetTab, profile, preferredDocumentId);
-  await saveActiveRequest(
-    createRequestRecord({
-      requestId: id,
-      tabId: targetTab.id,
-      topDocumentId: top.frame.documentId,
-      fields,
-      plan
-    })
-  );
-  await sendToDocument(targetTab.id, top.frame.documentId, {
-    kind: "SHOW_PREVIEW",
-    requestId: id,
-    plan
+    const plan = await aggregatePlan(extractions, targetTab, profile, preferredFrameId);
+    if (pending.get(tabId) !== id) return unavailable("The page or profile changed. Preview again.");
+    const request = createRequestRecord({
+      requestId: id, tabId, topDocumentId: top.frame.documentId, fields, plan,
+      languages: Object.fromEntries(extractions.map((item) => [item.frame.documentId, item.pageLang]))
+    });
+    await saveActiveRequest(request);
+    try {
+      if (pending.get(tabId) !== id) throw new Error("Preview superseded");
+      const response = await sendToDocument<{ ok: boolean }>(tabId, top.frame.documentId, {
+        kind: "SHOW_PREVIEW",
+        requestId: id,
+        expiresAt: request.expiresAt,
+        plan,
+        profileFields: flattenProfile(profile).map(({ key, label }) => ({ key, label }))
+      });
+      if (!response?.ok) throw new Error("Preview unavailable");
+    } catch {
+      await removeActiveRequest(id);
+      await dismissFrames(request);
+      return unavailable("Could not open the preview. Reload the page and try again.");
+    }
+    return requestFillResponse(true, "Preview ready.", plan.entries.length, id, planDiagnostics(extractions, plan));
+  } finally {
+    if (pending.get(tabId) === id) pending.delete(tabId);
+  }
+}
+
+function unavailable(
+  message: string,
+  readiness: FillDiagnostics["readiness"] = "no-readable-document",
+  extractions: FrameExtraction[] = []
+): RequestFillResponse {
+  return requestFillResponse(false, message, 0, undefined, {
+    readiness, extractedFields: 0, ready: 0, lowConfidence: 0, blocked: 0,
+    skippedSensitive: 0, skippedPrefilled: 0, unresolvedOption: 0,
+    frameCount: extractions.length,
+    documentIds: extractions.map((extraction) => extraction.frame.documentId),
+    formCount: 0
   });
-  const diagnostics = planDiagnostics(extractions, plan);
-  return requestFillResponse(true, "Preview ready.", plan.entries.length, id, diagnostics);
 }
 
 function planDiagnostics(extractions: FrameExtraction[], plan: FillPlan): FillDiagnostics {
@@ -209,8 +193,12 @@ function planDiagnostics(extractions: FrameExtraction[], plan: FillPlan): FillDi
   };
 }
 
+function fieldLanguage(request: ActiveFillRequest, field: FieldDescriptor): string {
+  return request.languages?.[field.ref?.documentId ?? request.topDocumentId] ?? "en";
+}
+
 function canonicalEntries(
-  request: NonNullable<Awaited<ReturnType<typeof getActiveRequest>>>,
+  request: ActiveFillRequest,
   selections: Array<{
     fieldId: string;
     enabled: boolean;
@@ -220,8 +208,10 @@ function canonicalEntries(
   }>,
   profile: NonNullable<Awaited<ReturnType<typeof getProfile>>>
 ): FillPlanEntry[] {
+  const seen = new Set<string>();
   return selections.flatMap((selection) => {
-    if (!selection.enabled) return [];
+    if (!selection.enabled || !selection.value.trim() || seen.has(selection.fieldId)) return [];
+    seen.add(selection.fieldId);
     const stored = request.plan.entries.find((entry) => entry.fieldId === selection.fieldId);
     const field = request.fields.find((candidate) => candidate.id === selection.fieldId);
     if (!stored || !field || stored.status === "blocked" || stored.status.startsWith("skipped-")) {
@@ -231,24 +221,25 @@ function canonicalEntries(
       stored.profileKey === selection.profileKey && stored.transform === selection.transform
         ? stored
         : {
-            ...recomputePlanEntry(field, profile, "en", {
+            ...recomputePlanEntry(field, profile, fieldLanguage(request, field), {
               profileKey: selection.profileKey,
               transform: selection.transform
             }),
             signature: stored.signature
           };
-    if (recomputed.status !== "ready") return [];
+    if (recomputed.status !== "ready" ||
+        (field.maxLength !== undefined && selection.value.length > field.maxLength) ||
+        (recomputed.selectedOptionValue && recomputed.value !== selection.value)) return [];
     return [{ ...recomputed, value: selection.value }];
   });
 }
 
 async function executeRequest(
-  id: string,
+  request: ActiveFillRequest,
   selections: Parameters<typeof canonicalEntries>[1]
 ): Promise<VerifyResult[]> {
-  const request = await getActiveRequest(id);
-  const profile = await getProfile();
-  if (!request || !profile) return [];
+  const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+  if (!profile || !await getActiveRequest(request.requestId)) return [];
   const entries = canonicalEntries(request, selections, profile);
   const byDocument = new Map<string, FillPlanEntry[]>();
   entries.forEach((entry) => {
@@ -263,72 +254,68 @@ async function executeRequest(
     [...byDocument.entries()].map(async ([documentId, frameEntries]) =>
       sendToDocument<VerifyResult[]>(request.tabId, documentId, {
         kind: "EXECUTE_FRAME",
-        requestId: id,
+        requestId: request.requestId,
+        simulateTyping: settings.simulateTyping,
         documentId,
         entries: frameEntries
       })
     )
   );
-  const results = batches.flatMap((batch) =>
-    batch.status === "fulfilled" ? batch.value : []
-  );
+  const results = [...byDocument.values()].flatMap((frameEntries, index) => {
+    const batch = batches[index]!;
+    const verified = batch.status === "fulfilled" && Array.isArray(batch.value) ? batch.value : [];
+    return frameEntries.map((entry): VerifyResult =>
+      verified.find((result) => result?.fieldId === entry.fieldId) ?? {
+        fieldId: entry.fieldId, status: "failed", expected: "", actual: "",
+        message: "Could not verify this frame. Preview the page again."
+      }
+    );
+  });
 
   const signatures = new Set(entries.map((entry) => entry.signature).filter(Boolean));
   for (const signature of signatures) {
     const scopedEntries = entries.filter((entry) => entry.signature === signature);
     const scopedIds = new Set(scopedEntries.map((entry) => entry.fieldId));
+    if (!await getActiveRequest(request.requestId)) break;
     await saveVerifiedMappings(
       signature!,
       request.fields.filter((field) => scopedIds.has(field.id)),
       scopedEntries,
       results.filter((result) => scopedIds.has(result.fieldId))
-    );
+    ).catch(() => undefined); // A cache error cannot undo a verified write.
   }
-  return results;
+  // The preview only needs the outcome, never values read from other frames.
+  return results.map(({ fieldId, status }) => ({ fieldId, status, expected: "", actual: "" }));
 }
 
-async function saveCorrections(id: string, corrections: MappingCorrection[]): Promise<void> {
-  const request = await getActiveRequest(id);
+async function saveCorrections(request: ActiveFillRequest, corrections: MappingCorrection[]): Promise<void> {
   const profile = await getProfile();
-  if (!request || !profile) return;
+  if (!profile) throw new Error("Profile unavailable");
   for (const correction of corrections) {
     const field = request.fields.find((candidate) => candidate.id === correction.fieldId);
     const stored = request.plan.entries.find((entry) => entry.fieldId === correction.fieldId);
-    if (!field || !stored?.signature) continue;
-    const recomputed = recomputePlanEntry(field, profile, "en", correction);
-    // A correction is cacheable only when the same safety/mapping gate would
-    // make it actionable now. Low-confidence, unsupported, and invalid
-    // corrections stay current-request-only and must never poison cache v2.
-    if (recomputed.status !== "ready") continue;
+    if (!field || !stored?.signature ||
+        recomputePlanEntry(field, profile, fieldLanguage(request, field), correction).status !== "ready") {
+      throw new Error("Cannot save this mapping");
+    }
+    if (!await getActiveRequest(request.requestId)) throw new Error("Preview expired");
     await saveMappings(stored.signature, [field], [correction], "manual");
   }
 }
 
 async function recomputeRequestEntry(
-  id: string,
+  request: ActiveFillRequest,
   correction: MappingCorrection
 ): Promise<FillPlanEntry | null> {
-  const request = await getActiveRequest(id);
   const profile = await getProfile();
-  if (!request || !profile) return null;
   const field = request.fields.find((candidate) => candidate.id === correction.fieldId);
-  const stored = request.plan.entries.find((entry) => entry.fieldId === correction.fieldId);
-  if (!field || !stored) return null;
-  const recomputed = {
-    ...recomputePlanEntry(field, profile, "en", correction),
-    signature: stored.signature,
-    ...(correction.valueOverride !== undefined ? { value: correction.valueOverride } : {})
-  };
-  request.plan.entries = request.plan.entries.map((entry) =>
-    entry.fieldId === correction.fieldId ? recomputed : entry
-  );
-  await saveActiveRequest(request);
-  return recomputed;
+  if (!profile || !field) return null;
+  // Keep the session snapshot immutable. Late replies cannot resurrect a closed preview.
+  return recomputePlanEntry(field, profile, fieldLanguage(request, field), correction);
 }
 
-async function highlightRequest(id: string, fieldId: string | null): Promise<void> {
-  const request = await getActiveRequest(id);
-  if (!request) return;
+async function highlightRequest(request: ActiveFillRequest, fieldId: string | null): Promise<void> {
+  const id = request.requestId;
   if (!fieldId) {
     const documents = new Set(
       request.plan.entries.map((entry) => entry.ref?.documentId).filter(Boolean)
@@ -353,27 +340,80 @@ async function highlightRequest(id: string, fieldId: string | null): Promise<voi
   });
 }
 
+async function handlePreviewMessage(
+  message: ReturnType<typeof parseMessage> & { requestId: string },
+  sender: chrome.runtime.MessageSender
+): Promise<unknown> {
+  const request = await getActiveRequest(message.requestId);
+  const popup = sender.url?.split("?")[0] === chrome.runtime.getURL("popup.html");
+  if (!request || (!popup && (sender.tab?.id !== request.tabId || sender.documentId !== request.topDocumentId))) {
+    return null;
+  }
+  switch (message.kind) {
+    case "EXECUTE_REQUEST":
+      return executeRequest(request, message.selections);
+    case "SAVE_MAPPING":
+      await saveCorrections(request, message.corrections);
+      break;
+    case "RECOMPUTE_ENTRY":
+      return recomputeRequestEntry(request, message.correction);
+    case "HIGHLIGHT_REQUEST":
+      await highlightRequest(request, message.fieldId);
+      break;
+    case "CANCEL_REQUEST":
+      await removeActiveRequest(request.requestId);
+      await dismissFrames(request);
+      break;
+    default:
+      return null;
+  }
+  return { ok: true };
+}
+
+async function previewFromShortcut(tab?: chrome.tabs.Tab, frameId?: number): Promise<void> {
+  const response = await handleFillRequest(tab, frameId).catch(() => unavailable("Preview unavailable."));
+  if (response.diagnostics?.readiness === "no-profile") await chrome.runtime.openOptionsPage();
+  else if (!response.ok) await chrome.action.openPopup();
+}
+
 export function setupBackground(): void {
+  void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if ((area === "local" && [PROFILE_KEY, ENCRYPTED_PROFILE_KEY, SETTINGS_KEY].some((key) => key in changes)) ||
+        (area === "session" && SESSION_PASSPHRASE_KEY in changes)) {
+      pending.clear();
+      void dismissRequests().catch(() => undefined);
+    }
+  });
+  const clearTab = (tabId: number) => {
+    pending.delete(tabId);
+    forgetTab(tabId);
+    void dismissRequests(tabId).catch(() => undefined);
+  };
+  chrome.tabs.onRemoved.addListener(clearTab);
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === "loading") clearTab(tabId);
+  });
+
   chrome.runtime.onInstalled.addListener(() => {
     void discardLegacyCache();
     chrome.contextMenus.create({
       id: "formpilot-fill",
-      title: "FormPilot: fill this form",
+      title: "FormPilot: preview this form",
       contexts: ["page", "editable"]
     });
   });
 
   chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === "formpilot-fill" && tab?.id) void handleFillRequest(tab);
+    if (info.menuItemId === "formpilot-fill" && tab?.id) void previewFromShortcut(tab, info.frameId).catch(() => undefined);
   });
   chrome.commands.onCommand.addListener((command, tab) => {
-    if (command === "fill-current-form") void handleFillRequest(tab);
+    if (command === "fill-current-form") void previewFromShortcut(tab).catch(() => undefined);
   });
 
   chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     const message = parseMessage(raw);
     if (!message) return false;
-
     if (message.kind === "FRAME_READY") {
       registerFrameContext({
         ...(sender.tab?.id !== undefined ? { tabId: sender.tab.id } : {}),
@@ -384,43 +424,20 @@ export function setupBackground(): void {
       });
       return false;
     }
-
     if (message.kind === "REQUEST_FILL") {
       void (message.tabId !== undefined
-        ? chrome.tabs.get(message.tabId).then((tab) =>
-            handleFillRequest(tab, sender.documentId)
-          )
-        : handleFillRequest(sender.tab, sender.documentId)
-      ).then(sendResponse);
+        ? chrome.tabs.get(message.tabId).then((tab) => handleFillRequest(tab))
+        : handleFillRequest(sender.tab, sender.frameId)
+      ).catch(() => unavailable("Could not read this page. Reload it and try again.")).then(sendResponse);
       return true;
     }
-    if (message.kind === "EXECUTE_REQUEST") {
-      void executeRequest(message.requestId, message.selections).then(sendResponse);
+    if (message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
+        message.kind === "RECOMPUTE_ENTRY" || message.kind === "HIGHLIGHT_REQUEST" ||
+        message.kind === "CANCEL_REQUEST") {
+      const requestId = message.requestId;
+      if (!requestId) return false;
+      void handlePreviewMessage({ ...message, requestId }, sender).catch(() => null).then(sendResponse);
       return true;
-    }
-    if (message.kind === "SAVE_MAPPING" && message.requestId) {
-      void saveCorrections(message.requestId, message.corrections).then(() =>
-        sendResponse({ ok: true })
-      );
-      return true;
-    }
-    if (message.kind === "RECOMPUTE_ENTRY") {
-      void recomputeRequestEntry(message.requestId, message.correction).then(sendResponse);
-      return true;
-    }
-    if (message.kind === "HIGHLIGHT_REQUEST") {
-      void highlightRequest(message.requestId, message.fieldId).then(() =>
-        sendResponse({ ok: true })
-      );
-      return true;
-    }
-    if (message.kind === "CANCEL_REQUEST") {
-      void removeActiveRequest(message.requestId).then(() => sendResponse({ ok: true }));
-      return true;
-    }
-    if (message.kind === "VERIFY_RESULT") {
-      void chrome.storage.session.set({ lastVerifyResult: message.results });
-      return false;
     }
     return false;
   });

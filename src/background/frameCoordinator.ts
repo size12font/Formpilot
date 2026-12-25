@@ -2,6 +2,10 @@ import type { ExtractFieldsResponse, FieldDescriptor, FrameRef } from "../shared
 
 const registeredFrames = new Map<number, Map<string, FrameRef>>();
 
+export function forgetTab(tabId: number): void {
+  registeredFrames.delete(tabId);
+}
+
 export function registerFrameContext(input: {
   tabId?: number;
   frameId?: number;
@@ -11,6 +15,9 @@ export function registerFrameContext(input: {
 }): void {
   if (input.tabId === undefined || input.frameId === undefined || !input.documentId) return;
   const frames = registeredFrames.get(input.tabId) ?? new Map<string, FrameRef>();
+  for (const [id, frame] of frames) {
+    if (frame.frameId === input.frameId) frames.delete(id);
+  }
   const url = input.url ?? "about:blank";
   frames.set(input.documentId, {
     frameId: input.frameId,
@@ -54,9 +61,7 @@ export async function frameContexts(tabId: number): Promise<FrameRef[]> {
   // Runtime contexts are authoritative after navigation. Registry only
   // recovers pages where Chrome has not surfaced contexts yet.
   if (discovered.length > 0) return discovered.sort((left, right) => left.frameId - right.frameId);
-  const merged = new Map<string, FrameRef>();
-  [...known, ...discovered].forEach((frame) => merged.set(frame.documentId, frame));
-  return [...merged.values()].sort((left, right) => left.frameId - right.frameId);
+  return known.sort((left, right) => left.frameId - right.frameId);
 }
 
 async function injectAllFrames(tabId: number): Promise<void> {

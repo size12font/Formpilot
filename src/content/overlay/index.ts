@@ -1,18 +1,27 @@
-import { mountOverlay } from "./Overlay";
-import { flattenProfile } from "../../shared/profile";
-import { getProfile } from "../../shared/storage";
-import type { FillPlan, FillPlanEntry, MappingCorrection, VerifyResult } from "../../shared/types";
+import { closeOverlay, mountOverlay, type OverlayProps } from "./Overlay";
 
-export async function showPreviewOverlay(
-  plan: FillPlan,
-  handlers: {
-    onFill: (entries: FillPlanEntry[]) => Promise<VerifyResult[]>;
-    onSave: (corrections: MappingCorrection[]) => Promise<void>;
-    onHighlight?: ((fieldId: string | null) => void) | undefined;
-    onCorrect?: ((correction: MappingCorrection) => Promise<FillPlanEntry>) | undefined;
-  }
-): Promise<void> {
-  const profile = await getProfile();
-  const profileKeys = profile ? flattenProfile(profile).map((field) => field.key) : [];
-  mountOverlay({ plan, profileKeys, ...handlers });
+let activeRequestId: string | undefined;
+
+export function dismissPreview(requestId: string): void {
+  if (requestId === activeRequestId) closeOverlay();
+}
+
+export function showPreviewOverlay(
+  requestId: string,
+  expiresAt: number,
+  props: Omit<OverlayProps, "onCancel">
+): void {
+  closeOverlay();
+  activeRequestId = requestId;
+  const timeout = window.setTimeout(() => dismissPreview(requestId), Math.max(0, expiresAt - Date.now()));
+  window.addEventListener("pagehide", closeOverlay, { once: true });
+  mountOverlay({
+    ...props,
+    onCancel: () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener("pagehide", closeOverlay);
+      activeRequestId = undefined;
+      void chrome.runtime.sendMessage({ kind: "CANCEL_REQUEST", requestId }).catch(() => undefined);
+    }
+  });
 }

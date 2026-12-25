@@ -1,12 +1,10 @@
 import { fillEntries } from "./actuator";
-import { extractFields } from "./extractor";
+import { clearExtractedFields, extractFields } from "./extractor";
 import { highlightField } from "./highlight";
-import { showPreviewOverlay } from "./overlay";
+import { dismissPreview, showPreviewOverlay } from "./overlay";
 import { verifyEntriesLifecycle } from "./verifier";
-import { fieldsResponse, parseMessage } from "../shared/messages";
-import { getSettings } from "../shared/storage";
+import { fieldsResponse, parseMessage, type Msg } from "../shared/messages";
 import type {
-  FillPlan,
   FillPlanEntry,
   MappingCorrection,
   VerifyResult
@@ -14,9 +12,8 @@ import type {
 
 const SETUP_KEY = "__formpilotContentReady";
 
-async function fillAndVerify(entries: FillPlanEntry[]): Promise<VerifyResult[]> {
-  const settings = await getSettings();
-  const attempts = await fillEntries(entries, { simulateTyping: settings.simulateTyping });
+async function fillAndVerify(entries: FillPlanEntry[], simulateTyping: boolean): Promise<VerifyResult[]> {
+  const attempts = await fillEntries(entries, { simulateTyping });
   const filledIds = new Set(
     attempts.filter((attempt) => attempt.status === "filled").map((attempt) => attempt.fieldId)
   );
@@ -53,8 +50,10 @@ function selections(entries: FillPlanEntry[]) {
   }));
 }
 
-async function showRemotePreview(requestId: string, plan: FillPlan): Promise<void> {
-  await showPreviewOverlay(plan, {
+function showRemotePreview({ requestId, plan, profileFields, expiresAt }: Extract<Msg, { kind: "SHOW_PREVIEW" }>): void {
+  showPreviewOverlay(requestId, expiresAt, {
+    plan,
+    profileFields,
     onFill: async (entries) =>
       chrome.runtime.sendMessage({
         kind: "EXECUTE_REQUEST",
@@ -62,19 +61,20 @@ async function showRemotePreview(requestId: string, plan: FillPlan): Promise<voi
         selections: selections(entries)
       }) as Promise<VerifyResult[]>,
     onSave: async (corrections: MappingCorrection[]) => {
-      await chrome.runtime.sendMessage({
+      const response = await chrome.runtime.sendMessage({
         kind: "SAVE_MAPPING",
         requestId,
         signature: plan.signature,
         corrections
       });
+      if (!response?.ok) throw new Error("Could not save corrections");
     },
     onHighlight: (fieldId) => {
       void chrome.runtime.sendMessage({
         kind: "HIGHLIGHT_REQUEST",
         requestId,
         fieldId
-      });
+      }).catch(() => undefined);
     },
     onCorrect: async (correction) =>
       chrome.runtime.sendMessage({
@@ -86,24 +86,22 @@ async function showRemotePreview(requestId: string, plan: FillPlan): Promise<voi
 }
 
 export function setupContentScript(): void {
+  // Reinjection can follow a worker restart. Announce the document even when
+  // this isolated world already has a listener.
+  void chrome.runtime.sendMessage({ kind: "FRAME_READY" }).catch(() => undefined);
   const state = globalThis as typeof globalThis & { [SETUP_KEY]?: boolean };
   if (state[SETUP_KEY]) return;
   state[SETUP_KEY] = true;
 
   document.documentElement.dataset.formpilotReady = "true";
 
-  void chrome.runtime.sendMessage({ kind: "FRAME_READY" });
-
-  document.addEventListener("keydown", (event) => {
-    if (
-      (event.metaKey || event.ctrlKey) &&
-      event.shiftKey &&
-      event.key.toLowerCase() === "y"
-    ) {
-      event.preventDefault();
-      void chrome.runtime.sendMessage({ kind: "REQUEST_FILL" });
-    }
-  });
+  let extractedFor: string | undefined;
+  const invalidate = () => {
+    extractedFor = undefined;
+    clearExtractedFields();
+    highlightField(null);
+  };
+  window.addEventListener("pagehide", invalidate);
 
   chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
     const message = parseMessage(raw);
@@ -122,6 +120,7 @@ export function setupContentScript(): void {
     }
 
     if (message.kind === "EXTRACT_FRAME") {
+      extractedFor = message.requestId;
       sendResponse(
         fieldsResponse(
           extractFields(message.frame),
@@ -133,28 +132,23 @@ export function setupContentScript(): void {
       return false;
     }
 
-    if (message.kind === "FILL_PLAN") {
-      if (window.top !== window) return false;
-      void showRemotePreview("legacy", message.plan).then(() => sendResponse({ ok: true }));
-      return true;
-    }
-
     if (message.kind === "SHOW_PREVIEW") {
-      if (window.top !== window) return false;
-      void showRemotePreview(message.requestId, message.plan).then(() =>
-        sendResponse({ ok: true })
-      );
-      return true;
+      if (window.top !== window || message.requestId !== extractedFor) return false;
+      showRemotePreview(message);
+      sendResponse({ ok: true });
+      return false;
     }
 
-    if (message.kind === "EXECUTE_FILL") {
-      void fillAndVerify(message.entries).then(sendResponse);
-      return true;
+    if (message.kind === "DISMISS_PREVIEW") {
+      if (message.requestId === extractedFor) invalidate();
+      dismissPreview(message.requestId);
+      sendResponse({ ok: true });
+      return false;
     }
 
     if (message.kind === "EXECUTE_FRAME") {
       if (
-        message.entries.some(
+        message.requestId !== extractedFor || message.entries.some(
           (entry) => entry.ref && entry.ref.documentId !== message.documentId
         )
       ) {
@@ -169,12 +163,12 @@ export function setupContentScript(): void {
         );
         return false;
       }
-      void fillAndVerify(message.entries).then(sendResponse);
+      void fillAndVerify(message.entries, message.simulateTyping).catch(() => []).then(sendResponse);
       return true;
     }
 
     if (message.kind === "HIGHLIGHT_FIELD") {
-      highlightField(message.fieldId);
+      if (message.requestId === extractedFor) highlightField(message.fieldId);
       sendResponse({ ok: true });
       return false;
     }
