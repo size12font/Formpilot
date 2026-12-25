@@ -62,6 +62,32 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.status)).toEqual(Array(4).fill("low-confidence"));
   });
 
+  it("leaves inconsistent accessible names and field types for review", async () => {
+    const result = await entries([
+      { label: "First name / Last name" },
+      { label: "First name / Full name" },
+      { label: "First name", type: "email" },
+      { label: "Email / Phone" },
+      { label: "Company", placeholder: "First name" }
+    ]);
+    expect(result.map((entry) => entry.status)).toEqual(Array(5).fill("low-confidence"));
+  });
+
+  it("keeps ambiguous document questions and section headings from exposing IDs", async () => {
+    const result = await entries([
+      { label: "Do you have a passport?" },
+      { label: "Reference", sectionHeading: "Passport number" },
+      { label: "Reason", nearbyText: "Tax ID" },
+      { label: "Country of birth" },
+      { label: "Passport issuing country" },
+      { label: "Passport number" },
+      { label: "Tax ID" }
+    ]);
+    expect(result.map((entry) => entry.value)).toEqual([
+      "", "", "", "", "United States", "TEST-PASSPORT-001", "TEST-TAX-ID-001"
+    ]);
+  });
+
   it("ignores prototype names in malformed autocomplete attributes", async () => {
     const result = await entries([
       { label: "Email", autocomplete: "constructor" },
@@ -101,6 +127,14 @@ describe("deterministic field matching", () => {
       { autocomplete: "bday", placeholder: "DD/MM/YYYY" }
     ]);
     expect(result.map((entry) => entry.value)).toEqual(["15", "4", "1990", "15/04/1990"]);
+  });
+
+  it("reads the full date hint before matching a month and day", async () => {
+    const result = await entries([
+      { autocomplete: "bday", placeholder: "YYYY-MM-DD" },
+      { autocomplete: "bday", placeholder: "MM/DD/YYYY" }
+    ]);
+    expect(result.map((entry) => entry.value)).toEqual(["1990-04-15", "04/15/1990"]);
   });
 
   it("does not roll invalid dates forward", async () => {

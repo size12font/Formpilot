@@ -53,7 +53,7 @@ function includesAny(text: string, ...terms: string[]): boolean {
 
 function dateTransform(field: FieldDescriptor): TransformName {
   const text = [field.placeholder, field.label].join(" ");
-  if (field.type === "date") return "date:YYYY-MM-DD";
+  if (field.type === "date" || /\byyyy[./-]?mm[./-]?dd\b/i.test(text)) return "date:YYYY-MM-DD";
   if (DATE_DMY.test(text)) return "date:DD/MM/YYYY";
   if (DATE_MDY.test(text)) return "date:MM/DD/YYYY";
   return "date:YYYY-MM-DD";
@@ -349,7 +349,16 @@ function candidateFromAutocomplete(field: FieldDescriptor, token: string): Mappi
   };
 }
 
-function candidateForField(field: FieldDescriptor, keys: string[]): MappingCandidate {
+function conflictingMatches(left: MappingCandidate, right: MappingCandidate): boolean {
+  return left.profileKey !== right.profileKey ||
+    (left.transform === "name:full") !== (right.transform === "name:full");
+}
+
+function candidateForField(
+  field: FieldDescriptor,
+  keys: string[],
+  suggestion?: MappingCandidate
+): MappingCandidate {
   const skip: MappingCandidate = { fieldId: field.id, profileKey: "SKIP", transform: "none", confidence: 0 };
   if (safetyDecision(field).action === "block") return skip;
 
@@ -358,21 +367,32 @@ function candidateForField(field: FieldDescriptor, keys: string[]): MappingCandi
   // Unsupported parts must not receive the whole phone number or street.
   if (!autocomplete && /^(tel-|address-|honorific-|username$|nickname$)/.test(token)) return skip;
 
+  // Native and accessible labels can disagree. Check each source before
+  // letting a high-confidence model answer or autocomplete choose a value.
   const label = normalizedText(field.label);
-  const visible = candidateFromText(field, label) ??
-    candidateFromText(field, normalizedText(field.placeholder));
-  if (autocomplete && visible && !/^name[ *:]*$/.test(label) &&
-      (visible.profileKey !== autocomplete.profileKey ||
-        (visible.transform === "name:full") !== (autocomplete.transform === "name:full"))) {
+  const hints = [...label.split(/\s+\/\s+/), normalizedText(field.placeholder)]
+    .map((hint) => candidateFromText(field, hint))
+    .filter((hint): hint is MappingCandidate => hint !== null);
+  const visible = hints[0];
+  if (visible && hints.some((hint) => conflictingMatches(visible, hint))) return skip;
+  if (autocomplete && visible && !/^name[ *:]*$/.test(label) && conflictingMatches(visible, autocomplete)) {
     return skip;
   }
+  if (/\b(country of birth|birth country)\b/.test(label)) return skip;
 
   // Resolve semantics before looking for a saved value. A missing family name
   // must not fall through to a different profile field.
   const candidate = autocomplete ?? visible ??
     candidateFromText(field, normalizedText(field.name, field.domId, field.type)) ??
     candidateFromText(field, normalizedText(field.nearbyText, field.sectionHeading));
-  return candidate && keys.includes(candidate.profileKey) ? candidate : skip;
+  if (suggestion && (suggestion.confidence < 0.5 || suggestion.profileKey === "SKIP")) return skip;
+  const match = candidate ?? suggestion;
+  if (!match || !keys.includes(match.profileKey)) return skip;
+  if (suggestion && suggestion.profileKey !== match.profileKey) return skip;
+  if (field.type === "email" && !match.profileKey.startsWith("contact.emails[")) return skip;
+  // A section heading or a generic model guess is not a request for an ID.
+  if (match.profileKey.startsWith("documents.") && !visible) return skip;
+  return match;
 }
 
 function candidateFromText(field: FieldDescriptor, text: string): MappingCandidate | null {
@@ -434,10 +454,14 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
   } else if (has(text, /\b(job title|position|role|beruf|professione)\b/)) {
     key = "work.jobTitle";
     confidence = 0.82;
-  } else if (has(text, /\b(passport)\b/)) {
+  } else if (has(text, /\b(passport issuing country|passport country of issue)\b/)) {
+    key = "documents.passportIssuingCountry";
+    transform = field.options ? "select:match-option" : "country:name-in-page-lang";
+    confidence = 0.9;
+  } else if (has(text, /\bpassport (?:number|no)\b/)) {
     key = "documents.passportNumber";
     confidence = 0.82;
-  } else if (has(text, /\b(tax id|tax number|ssn|tin|steuer)\b/)) {
+  } else if (has(text, /\b(tax id|tax number|tin)\b/)) {
     key = "documents.taxId";
     confidence = 0.82;
   } else if (has(text, /\b(street number|house number|building number|hausnummer)\b/)) {
@@ -555,11 +579,10 @@ export function recomputePlanEntry(
 
 async function promptCandidates(
   fields: FieldDescriptor[],
-  profile: Profile,
+  keys: string[],
   page: { locale: string; pageTitle: string; pageLang: string },
   screenshot?: Blob
 ): Promise<{ candidates: MappingCandidate[]; visionUsed: boolean }> {
-  const keys = flattenProfile(profile).map((field) => field.key);
   const batches: MappingCandidate[] = [];
   let visionUsed = false;
 
@@ -590,11 +613,12 @@ export async function createFillPlan(options: {
   const signature = await formSignature(options.url, options.fields);
   const cachedCandidates = await getCachedMappings(signature, options.fields);
 
-  const promptResult = cachedCandidates
-    ? { candidates: cachedCandidates, visionUsed: false }
+  const profileKeys = flattenProfile(options.profile).map((item) => item.key);
+  const { candidates, visionUsed } = cachedCandidates
+    ? { candidates: [], visionUsed: false }
     : await promptCandidates(
         options.fields,
-        options.profile,
+        profileKeys,
         {
           locale: navigator.language,
           pageLang: options.pageLang,
@@ -602,19 +626,17 @@ export async function createFillPlan(options: {
         },
         options.screenshot
       );
-  const { candidates, visionUsed } = promptResult;
-
-  const profileKeys = flattenProfile(options.profile).map((item) => item.key);
-  const resolvedCandidates = options.fields.map((field) => {
-    return (
-      candidates.find((item) => item.fieldId === field.id) ??
-      candidateForField(field, profileKeys)
-    );
-  });
+  const suggestions = new Map(candidates.map((item) => [item.fieldId, item]));
+  const resolvedCandidates = options.fields.map((field) =>
+    candidateForField(field, profileKeys, suggestions.get(field.id))
+  );
   const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys);
 
+  // Saved corrections come from a reviewed preview. Do not reinterpret them
+  // as guesses about a neighbouring address or phone number.
+  const saved = new Map(cachedCandidates?.map((item) => [item.fieldId, item]));
   const entries = options.fields.map((field, index) => {
-    const candidate = refinedCandidates[index] ?? candidateForField(field, profileKeys);
+    const candidate = saved.get(field.id) ?? refinedCandidates[index]!;
     return entryFromCandidate(field, options.profile, options.pageLang, candidate);
   });
 

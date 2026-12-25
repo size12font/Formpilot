@@ -85,6 +85,29 @@ describe("optional on-device mapping", () => {
     }
   });
 
+  it("never lets model guesses bypass local conflicts or suggest documents on unrelated fields", async () => {
+    const fields = [
+      { ...email, id: "conflict", autocomplete: "given-name" },
+      { ...email, id: "missing", type: "text", label: "Last name" },
+      { ...email, id: "unsupported", type: "tel", label: "Phone", autocomplete: "tel-extension" },
+      { ...email, id: "document", type: "text", label: "Comments" },
+      { ...email, id: "custom", type: "text", label: "Department" }
+    ];
+    const guesses = [key, "identity.givenName", "contact.phones[0].number", "documents.taxId", "custom.department"];
+    vi.stubGlobal("LanguageModel", {
+      availability: async () => "available",
+      create: async () => ({
+        prompt: async () => fields.map(({ id }, i) => ({
+          fieldId: id, profileKey: guesses[i], confidence: 1
+        }))
+      })
+    });
+    const profile = structuredClone(QA_PROFILE);
+    profile.identity.familyName = "";
+    const plan = await createFillPlan({ ...page, fields, profile, url: "https://example.test" });
+    expect(plan.entries.map((row) => row.value)).toEqual(["", "", "", "", "Quality Assurance"]);
+  });
+
   it("preserves a valid result if model disposal throws", async () => {
     vi.stubGlobal("LanguageModel", {
       availability: async () => "available",
