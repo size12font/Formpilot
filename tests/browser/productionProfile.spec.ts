@@ -18,7 +18,9 @@ test("a stale editor cannot turn off encryption after a passphrase change", asyn
   await choosePassphrase(crypto.randomUUID());
   const stale = await context.newPage();
   await stale.goto(url);
+  await expect(stale.getByLabel("Encrypt local profile")).toBeChecked();
   await stale.getByLabel("Encrypt local profile").uncheck();
+  await expect(stale.getByText("Saving will store this profile without encryption.")).toBeVisible();
   const replacement = crypto.randomUUID();
   await choosePassphrase(replacement);
   await stale.getByRole("button", { name: "Save", exact: true }).click();
@@ -35,6 +37,13 @@ test("a stale editor cannot turn off encryption after a passphrase change", asyn
   await expect(editor.getByRole("status")).toContainText("Saved.");
   await editor.reload();
   await expect(name).toHaveValue("Avery");
+  const simulate = editor.getByLabel("Simulate typing");
+  await simulate.press("Space");
+  await expect(simulate).toBeChecked();
+  await save.click();
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  await editor.reload();
+  await expect(simulate).toBeChecked();
 });
 
 test("a clean install can save one field, edit a preview once, and delete its local data", async ({

@@ -329,9 +329,11 @@ export function ProfileEditor() {
 
           <section class="checks">
             <h2>Settings</h2>
+            {/* Update checked state before the form's input handler renders
+                the first dirty draft. Waiting for change can undo the click. */}
             <label class="check">
               <input type="checkbox" checked={settings.encryptionEnabled}
-                onChange={(event) => {
+                onInput={(event) => {
                   setSettings({ ...settings, encryptionEnabled: event.currentTarget.checked });
                   clearPasswords();
                 }} />
@@ -357,7 +359,7 @@ export function ProfileEditor() {
             ) : savedEncrypted && <p>Saving will store this profile without encryption.</p>}
             <label class="check">
               <input type="checkbox" checked={settings.simulateTyping}
-                onChange={(event) => setSettings({ ...settings, simulateTyping: event.currentTarget.checked })} />
+                onInput={(event) => setSettings({ ...settings, simulateTyping: event.currentTarget.checked })} />
               Simulate typing
             </label>
           </section>
