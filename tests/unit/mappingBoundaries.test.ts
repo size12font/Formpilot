@@ -21,6 +21,37 @@ async function entries(fields: Partial<FieldDescriptor>[], profile = QA_PROFILE)
 }
 
 describe("deterministic field matching", () => {
+  it("uses the explicitly primary record for each group, including split phone boxes", async () => {
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.unshift({ label: "work", value: "alternate@example.invalid" });
+    profile.contact.phones.unshift({ label: "work", countryCode: "+351", number: "912345678" });
+    profile.addresses.unshift({ label: "work", street: "Office", city: "Lisbon", country: "PT", postalCode: "1000" });
+    profile.addresses[1]!.postalCode = "";
+    const result = await entries([
+      { label: "Email" },
+      { type: "tel", autocomplete: "tel-country-code", maxLength: 3 },
+      ...[3, 3, 4].map((maxLength) => ({ type: "tel", label: "Phone", maxLength })),
+      { autocomplete: "address-line1" },
+      { label: "City" },
+      { label: "Country", options: [{ value: "US", text: "United States" }] },
+      { label: "Postal code" }
+    ], profile);
+    expect(result.map((row) => row.value)).toEqual([
+      "avery.example@example.com", "1", "202", "555", "0147",
+      "123 Example Street", "Testville", "United States", ""
+    ]);
+    expect(result.slice(0, -1).every((row) => row.profileKey.includes("[1]"))).toBe(true);
+  });
+
+  it("keeps legacy first-record defaults but abstains on conflicting primary flags", async () => {
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "work", value: "second@example.invalid", primary: true });
+    const fields = [{ autocomplete: "email" }];
+    expect((await entries(fields, profile))[0]?.status).toBe("low-confidence");
+    for (const email of profile.contact.emails) delete email.primary;
+    expect((await entries(fields, profile))[0]?.value).toBe("avery.example@example.com");
+  });
+
   it("gives specific labels priority over general names and neighboring fields", async () => {
     const result = await entries([
       { label: "Given name", nearbyText: "Email" },

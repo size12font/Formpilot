@@ -73,6 +73,29 @@ function keyForIndexedField(
   return keys.includes(key) ? key : null;
 }
 
+function primaryIndex(records: Array<{ primary?: boolean }>): number | null {
+  const index = records.findIndex((record) => record.primary);
+  if (index < 0) return 0;
+  return records.some((record, i) => i !== index && record.primary) ? null : index;
+}
+
+// Match each semantic key to one record. Never patch a missing address part
+// with another address or choose between two conflicting primary markers.
+function automaticKeys(profile: Profile): Map<string, string> {
+  const primaries = new Map([
+    ["contact.emails", primaryIndex(profile.contact.emails)],
+    ["contact.phones", primaryIndex(profile.contact.phones)],
+    ["addresses", primaryIndex(profile.addresses)]
+  ]);
+  const result = new Map<string, string>();
+  for (const { key } of flattenProfile(profile)) {
+    const match = /^(contact\.emails|contact\.phones|addresses)\[(\d+)\]\.(\w+)$/.exec(key);
+    if (!match) result.set(key, key);
+    else if (primaries.get(match[1]!) === Number(match[2])) result.set(`${match[1]}.${match[3]}`, key);
+  }
+  return result;
+}
+
 function isPhoneCandidate(candidate: MappingCandidate): boolean {
   return /^contact\.phones\[\d+\]\./.test(candidate.profileKey);
 }
@@ -209,13 +232,13 @@ function candidateFromAutocomplete(field: FieldDescriptor, token: string): Mappi
     "given-name": { key: "identity.givenName" },
     "additional-name": { key: "identity.middleName" },
     "family-name": { key: "identity.familyName" },
-    email: { key: "contact.emails[0].value" },
+    email: { key: "contact.emails.value" },
     tel: {
-      key: "contact.phones[0].number",
+      key: "contact.phones.number",
       transform: field.type === "number" ? "phone:national-digits" : "phone:national"
     },
-    "tel-country-code": { key: "contact.phones[0].countryCode", transform: "phone:country-code-digits" },
-    "tel-national": { key: "contact.phones[0].number", transform: "phone:national-digits" },
+    "tel-country-code": { key: "contact.phones.countryCode", transform: "phone:country-code-digits" },
+    "tel-national": { key: "contact.phones.number", transform: "phone:national-digits" },
     organization: { key: "work.company" },
     "organization-title": { key: "work.jobTitle" },
     url: { key: "work.website" },
@@ -224,18 +247,18 @@ function candidateFromAutocomplete(field: FieldDescriptor, token: string): Mappi
     "bday-month": { key: "identity.dateOfBirth", transform: "date:split-month" },
     "bday-year": { key: "identity.dateOfBirth", transform: "date:split-year" },
     sex: { key: "identity.gender" },
-    "street-address": { key: "addresses[0].street" },
-    "address-line1": { key: "addresses[0].street" },
-    "address-line2": { key: "addresses[0].line2" },
-    "address-level2": { key: "addresses[0].city" },
-    "address-level1": { key: "addresses[0].region" },
-    "postal-code": { key: "addresses[0].postalCode" },
+    "street-address": { key: "addresses.street" },
+    "address-line1": { key: "addresses.street" },
+    "address-line2": { key: "addresses.line2" },
+    "address-level2": { key: "addresses.city" },
+    "address-level1": { key: "addresses.region" },
+    "postal-code": { key: "addresses.postalCode" },
     country: {
-      key: "addresses[0].country",
+      key: "addresses.country",
       transform: field.options ? "select:match-option" : "country:iso2"
     },
     "country-name": {
-      key: "addresses[0].country",
+      key: "addresses.country",
       transform: field.options ? "select:match-option" : "country:name-in-page-lang"
     }
   };
@@ -256,7 +279,7 @@ function conflictingMatches(left: MappingCandidate, right: MappingCandidate): bo
 
 function candidateForField(
   field: FieldDescriptor,
-  keys: string[],
+  keys: Map<string, string>,
   suggestion?: MappingCandidate
 ): MappingCandidate {
   const skip: MappingCandidate = { fieldId: field.id, profileKey: "SKIP", transform: "none", confidence: 0 };
@@ -288,12 +311,13 @@ function candidateForField(
   if (suggestion && (suggestion.confidence < 0.5 || suggestion.profileKey === "SKIP")) return skip;
   if (!candidate && suggestion?.transform.startsWith("phone:national-part-")) return skip;
   const match = candidate ?? suggestion;
-  if (!match || !keys.includes(match.profileKey)) return skip;
-  if (suggestion && suggestion.profileKey !== match.profileKey) return skip;
-  if (field.type === "email" && !match.profileKey.startsWith("contact.emails[")) return skip;
+  const profileKey = candidate ? keys.get(candidate.profileKey) : suggestion?.profileKey;
+  if (!match || !profileKey) return skip;
+  if (suggestion && suggestion.profileKey !== profileKey) return skip;
+  if (field.type === "email" && !profileKey.startsWith("contact.emails[")) return skip;
   // A section heading or a generic model guess is not a request for an ID.
-  if (match.profileKey.startsWith("documents.") && !visible) return skip;
-  return match;
+  if (profileKey.startsWith("documents.") && !visible) return skip;
+  return { ...match, profileKey };
 }
 
 function candidateFromText(field: FieldDescriptor, text: string): MappingCandidate | null {
@@ -303,19 +327,19 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
   let confidence = 0;
 
   if (has(text, /\b(email|e mail|mail|correo electr[oó]nico|courriel|e post|e postadress)\b/)) {
-    key = "contact.emails[0].value";
+    key = "contact.emails.value";
     confidence = 0.94;
   } else if (has(text, /\b(calling code|dial(?:ing)? code|vorwahl|prefisso)\b/) ||
     (has(text, /\bcountry code\b/) && (field.type === "tel" || autocompleteFieldName(field) === "tel-country-code"))) {
-    key = "contact.phones[0].countryCode";
+    key = "contact.phones.countryCode";
     transform = "phone:country-code-digits";
     confidence = 0.9;
   } else if (has(text, /\b(phone|tel|mobile|cell|telefon|telefono|tel[eé]fono|t[eé]l[eé]phone|telefone|telepon|điện thoại)\b/)) {
     if (has(text, /\b(country code|calling code|vorwahl|prefisso)\b/)) {
-      key = "contact.phones[0].countryCode";
+      key = "contact.phones.countryCode";
       transform = "phone:split-country-code";
     } else {
-      key = "contact.phones[0].number";
+      key = "contact.phones.number";
       transform = field.type === "number" ? "phone:national-digits" : field.type === "tel" ? "phone:national" : "phone:e164";
     }
     confidence = 0.9;
@@ -366,25 +390,25 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
     key = "documents.taxId";
     confidence = 0.82;
   } else if (has(text, /\b(street number|house number|building number|hausnummer)\b/)) {
-    key = "addresses[0].streetNumber";
+    key = "addresses.streetNumber";
     confidence = 0.93;
   } else if (has(text, /\b(address line 2|apt|apartment|suite|unit)\b/)) {
-    key = "addresses[0].line2";
+    key = "addresses.line2";
     confidence = 0.8;
   } else if (has(text, /\b(street|address line 1|adresse|strasse|via)\b/)) {
-    key = "addresses[0].street";
+    key = "addresses.street";
     confidence = 0.88;
   } else if (has(text, /\b(city|town|locality|ort|stadt|citta)\b/)) {
-    key = "addresses[0].city";
+    key = "addresses.city";
     confidence = 0.88;
   } else if (has(text, /\b(state|province|region|bundesland|provincia)\b/)) {
-    key = "addresses[0].region";
+    key = "addresses.region";
     confidence = 0.82;
   } else if (has(text, /\b(zip|zipcode|zip code|postal|postal code|postcode|pin code|plz|cap)\b/) || includesAny(text, "mã bưu chính", "الرمز البريدي", "우편번호", "郵便番号")) {
-    key = "addresses[0].postalCode";
+    key = "addresses.postalCode";
     confidence = 0.88;
   } else if (has(text, /\b(country|land|paese|pa[ií]s|pays|negara)\b/) || includesAny(text, "quốc gia", "国家", "国", "البلد")) {
-    key = "addresses[0].country";
+    key = "addresses.country";
     transform = field.options ? "select:match-option" : "country:name-in-page-lang";
     confidence = 0.86;
   } else if (has(text, /^name[ *:]*$/)) {
@@ -515,9 +539,9 @@ export async function createFillPlan(options: {
   screenshot?: Blob;
 }): Promise<FillPlan> {
   const signature = await formSignature(options.url, options.fields, options);
-  const cachedCandidates = await getCachedMappings(signature, options.fields);
-
-  const profileKeys = flattenProfile(options.profile).map((item) => item.key);
+  const keys = automaticKeys(options.profile);
+  const profileKeys = [...keys.values()];
+  const cachedCandidates = await getCachedMappings(signature, options.fields, profileKeys);
   const { candidates, visionUsed } = cachedCandidates
     ? { candidates: [], visionUsed: false }
     : await promptCandidates(
@@ -532,7 +556,7 @@ export async function createFillPlan(options: {
       );
   const suggestions = new Map(candidates.map((item) => [item.fieldId, item]));
   const resolvedCandidates = options.fields.map((field) =>
-    candidateForField(field, profileKeys, suggestions.get(field.id))
+    candidateForField(field, keys, suggestions.get(field.id))
   );
   const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys, options.profile);
 

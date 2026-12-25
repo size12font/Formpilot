@@ -68,6 +68,25 @@ describe("cache v2", () => {
     ]);
   });
 
+  it("moves automatic suggestions to a new primary while keeping explicit secondary choices", async () => {
+    const fields = [field, { ...field, id: "alternate", occurrence: 1 }];
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "work", value: "other@example.invalid" });
+    const options = { fields, profile, url: "https://example.test/contact", pageLang: "en", pageTitle: "" };
+    const first = await createFillPlan(options);
+    await saveVerifiedMappings(first.signature, fields, [entry], [
+      { fieldId: field.id, status: "ok", expected: entry.value, actual: entry.value }
+    ]);
+    await saveMappings(first.signature, fields, [
+      { fieldId: "alternate", profileKey: entry.profileKey, transform: "none" }
+    ]);
+    profile.contact.emails[0]!.primary = false;
+    profile.contact.emails[1]!.primary = true;
+    expect((await createFillPlan(options)).entries.map((row) => row.value)).toEqual([
+      "other@example.invalid", entry.value
+    ]);
+  });
+
   it("rejects a save if its request expired while waiting for the profile lock", async () => {
     await expect(saveMappings("signature", [field], [
       { fieldId: "email", profileKey: "custom.department", transform: "none" }

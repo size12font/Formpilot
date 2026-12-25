@@ -42,7 +42,8 @@ export async function discardLegacyCache(): Promise<void> {
 
 export async function getCachedMappings(
   signature: string,
-  fields: FieldDescriptor[]
+  fields: FieldDescriptor[],
+  automaticKeys?: string[]
 ): Promise<MappingCandidate[] | null> {
   const cache = await readCache().catch(() => []);
   const entry = cache.find((item) => item.signature === signature);
@@ -52,16 +53,19 @@ export async function getCachedMappings(
   const byKey = new Map(entry.mappings.map((item) => [item.fieldKey, item]));
   const mappings = fields.flatMap((field, index) => {
     const mapping = byKey.get(keys[index]!);
-    // Leave uncached fields to the local mapper, even on a partial hit.
-    return mapping ? [{
+    // A verified guess follows the current primary. A manual correction
+    // intentionally names a specific record, including a secondary one.
+    if (!mapping || (mapping.source !== "manual" && automaticKeys && !automaticKeys.includes(mapping.profileKey))) {
+      return [];
+    }
+    return [{
       fieldId: field.id,
       profileKey: mapping.profileKey,
       transform: mapping.transform,
       confidence: 1
-    }] : [];
+    }];
   });
-  if (!mappings.length || mappings.length / entry.mappings.length < 0.7) return null;
-  return mappings;
+  return mappings.length ? mappings : null;
 }
 
 export async function saveMappings(
