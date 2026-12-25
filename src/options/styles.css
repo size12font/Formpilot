@@ -8,15 +8,38 @@ body {
 .page {
   max-width: 920px;
   margin: 0 auto;
-  padding: 24px;
+  padding: 0 24px 24px;
 }
 
 .topbar,
-.bottom {
+.actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: space-between;
+  padding: 20px 0;
+  background: #f6f7f9;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.topbar .actions {
+  flex-shrink: 0;
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
 
 h1,
@@ -30,13 +53,25 @@ h1 {
 }
 
 h2 {
-  font-size: 14px;
+  font-size: 15px;
   margin-bottom: 12px;
 }
 
-p,
-.bottom span {
-  color: #6b7280;
+p {
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+p + .actions,
+label + p,
+.locked details,
+.locked details > * {
+  margin-top: 10px;
+}
+
+[role="alert"],
+.danger {
+  color: #991b1b;
 }
 
 section {
@@ -47,7 +82,7 @@ section {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -55,55 +90,97 @@ label {
   display: grid;
   gap: 6px;
   font-weight: 650;
+  min-width: 0;
 }
 
 input,
 textarea,
-button,
-.import {
-  border: 1px solid #cbd5e1;
+button {
+  min-width: 0;
+  border: 1px solid #94a3b8;
   border-radius: 6px;
   background: #fff;
   color: #111827;
   font: inherit;
+  scroll-margin-top: 145px;
+  padding: 9px 10px;
+}
+
+summary {
+  cursor: pointer;
 }
 
 input,
 textarea {
-  padding: 9px 10px;
+  font-weight: 400;
 }
 
 textarea {
-  min-height: 130px;
+  min-height: 86px;
   resize: vertical;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-button,
-.import {
+button {
   padding: 9px 12px;
   cursor: pointer;
 }
 
-.topbar button {
+button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+button.primary {
   background: #2563eb;
   border-color: #2563eb;
   color: #fff;
   font-weight: 700;
 }
 
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 3px;
+}
+
+.locked {
+  max-width: 420px;
+  padding-top: 48px;
+}
+
+.locked form,
 .checks {
   display: grid;
   gap: 12px;
+  margin-top: 16px;
 }
 
-.checks label:first-child,
-.checks label:last-child {
+.checks h2,
+.checks p {
+  margin: 0;
+}
+
+.check {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.import input {
-  display: none;
+@media (max-width: 580px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 12px 0;
+  }
+
+  input,
+  textarea,
+  button {
+    scroll-margin-top: 210px;
+  }
+}
+
+@media (max-height: 500px) {
+  .topbar {
+    position: static;
+  }
 }

@@ -1,5 +1,6 @@
 import type { Profile } from "./types";
 import { decryptJson, encryptJson, type EncryptedPayload } from "./crypto";
+import { parseProfile } from "./profile";
 import { QA_PROFILE } from "./qaProfile";
 
 export const PROFILE_KEY = "profile";
@@ -28,56 +29,153 @@ export async function setLocal<T>(key: string, value: T): Promise<void> {
   await chrome.storage.local.set({ [key]: value });
 }
 
-export async function getProfile(): Promise<Profile | undefined> {
-  const settings = await getSettings();
-  if (!settings.encryptionEnabled) {
-    return (await getLocal<Profile>(PROFILE_KEY)) ?? qaProfileFallback();
+function readSettings(value: unknown): Settings {
+  const settings = { ...DEFAULT_SETTINGS, ...(value as Partial<Settings>) };
+  if (typeof settings.encryptionEnabled !== "boolean" || typeof settings.simulateTyping !== "boolean") {
+    throw new Error("Invalid profile settings.");
   }
-
-  const encrypted = await getLocal<EncryptedPayload>(ENCRYPTED_PROFILE_KEY);
-  if (!encrypted) return qaProfileFallback();
-  const session = await chrome.storage.session.get(SESSION_PASSPHRASE_KEY);
-  const passphrase = session[SESSION_PASSPHRASE_KEY];
-  if (typeof passphrase !== "string" || passphrase.length === 0) {
-    return qaProfileFallback();
-  }
-  try {
-    return decryptJson<Profile>(encrypted, passphrase);
-  } catch {
-    return qaProfileFallback();
-  }
-}
-
-function qaProfileFallback(): Profile | undefined {
-  return __FORMPILOT_QA_PROFILE__ ? QA_PROFILE : undefined;
-}
-
-export async function saveProfile(profile: Profile): Promise<void> {
-  const settings = await getSettings();
-  if (!settings.encryptionEnabled) {
-    await setLocal(PROFILE_KEY, profile);
-    return;
-  }
-
-  const session = await chrome.storage.session.get(SESSION_PASSPHRASE_KEY);
-  const passphrase = session[SESSION_PASSPHRASE_KEY];
-  if (typeof passphrase !== "string" || passphrase.length === 0) {
-    throw new Error("Profile encryption needs passphrase.");
-  }
-
-  const encrypted = await encryptJson(profile, passphrase);
-  await chrome.storage.local.set({ [ENCRYPTED_PROFILE_KEY]: encrypted });
-  await chrome.storage.local.remove(PROFILE_KEY);
+  return settings;
 }
 
 export async function getSettings(): Promise<Settings> {
-  return { ...DEFAULT_SETTINGS, ...(await getLocal<Partial<Settings>>(SETTINGS_KEY)) };
+  return readSettings(await getLocal(SETTINGS_KEY));
 }
 
-export async function saveSettings(settings: Settings): Promise<void> {
-  await setLocal(SETTINGS_KEY, settings);
+async function readStoredProfile() {
+  const data = await chrome.storage.local.get([SETTINGS_KEY, PROFILE_KEY, ENCRYPTED_PROFILE_KEY]);
+  const settings = readSettings(data[SETTINGS_KEY]);
+  const plaintext = data[PROFILE_KEY];
+  const encrypted = data[ENCRYPTED_PROFILE_KEY] as EncryptedPayload | undefined;
+  // Earlier versions wrote settings first. Never replace the only remaining copy
+  // with an empty editor if that save stopped halfway through.
+  if (plaintext == null && encrypted) settings.encryptionEnabled = true;
+  return { settings, plaintext, encrypted };
 }
 
-export async function unlockProfile(passphrase: string): Promise<void> {
-  await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+async function sessionPassphrase(): Promise<string | undefined> {
+  const session = await chrome.storage.session.get(SESSION_PASSPHRASE_KEY);
+  const value = session[SESSION_PASSPHRASE_KEY];
+  return typeof value === "string" && value.length ? value : undefined;
+}
+
+async function decryptProfile(encrypted: EncryptedPayload, passphrase: string) {
+  const data = await decryptJson<unknown>(encrypted, passphrase).catch(() => undefined);
+  return data === undefined ? undefined : parseProfile(data);
+}
+
+function readPlaintext(plaintext: unknown, interrupted: boolean) {
+  if (plaintext != null) return parseProfile(plaintext);
+  if (!interrupted && typeof __FORMPILOT_QA_PROFILE__ !== "undefined" && __FORMPILOT_QA_PROFILE__) {
+    return parseProfile(QA_PROFILE);
+  }
+  return undefined;
+}
+
+export async function loadProfile() {
+  const { settings, plaintext, encrypted } = await readStoredProfile();
+  if (settings.encryptionEnabled && encrypted) {
+    const passphrase = await sessionPassphrase();
+    const profile = passphrase ? await decryptProfile(encrypted, passphrase) : undefined;
+    return { settings, profile, locked: !profile, interrupted: false };
+  }
+  const interrupted = settings.encryptionEnabled;
+  return { settings, profile: readPlaintext(plaintext, interrupted), locked: false, interrupted };
+}
+
+export async function getProfile(): Promise<Profile | undefined> {
+  const state = await loadProfile();
+  return state.interrupted ? undefined : state.profile;
+}
+
+// Serialise edits, unlocks and locks across options tabs. Chrome extension
+// pages have Web Locks. The fallback also supports non-browser unit tests.
+async function updateProfile<T>(action: () => Promise<T>): Promise<T> {
+  return navigator.locks ? await navigator.locks.request("formpilot-profile", action) : action();
+}
+
+export function unlockProfile(passphrase: string): Promise<Profile> {
+  return updateProfile(async () => {
+    const { settings, encrypted } = await readStoredProfile();
+    if (!settings.encryptionEnabled || !encrypted) throw new Error("No encrypted profile.");
+    const profile = await decryptProfile(encrypted, passphrase);
+    if (!profile) throw new Error("Unable to unlock profile.");
+    await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+    return profile;
+  });
+}
+
+function clearPassphrase() {
+  return chrome.storage.session.remove(SESSION_PASSPHRASE_KEY);
+}
+
+export function lockProfile(): Promise<void> {
+  return updateProfile(clearPassphrase);
+}
+
+export function saveProfile(
+  profile: Profile,
+  settings?: Settings,
+  newPassphrase?: string,
+  expected?: { profile: Profile | undefined; settings: Settings }
+): Promise<"saved" | "locked" | "session-error" | "changed"> {
+  return updateProfile(async () => {
+    const next = parseProfile(profile);
+    const stored = await readStoredProfile();
+    const target = readSettings(settings ?? stored.settings);
+    let passphrase: string | undefined;
+    let current: Profile | undefined;
+    if (stored.settings.encryptionEnabled && stored.encrypted) {
+      passphrase = await sessionPassphrase();
+      current = passphrase ? await decryptProfile(stored.encrypted, passphrase) : undefined;
+      if (!current) throw new Error("Unlock the profile before saving.");
+    } else {
+      current = readPlaintext(stored.plaintext, stored.settings.encryptionEnabled);
+    }
+    // Both snapshots have been parsed in schema order. Compare inside the lock
+    // so an older options tab cannot silently replace another tab's edits.
+    if (expected && (
+      stored.settings.encryptionEnabled !== expected.settings.encryptionEnabled ||
+      stored.settings.simulateTyping !== expected.settings.simulateTyping ||
+      JSON.stringify(current) !== JSON.stringify(expected.profile)
+    )) {
+      return "changed";
+    }
+
+    if (newPassphrase) passphrase = newPassphrase;
+    if (target.encryptionEnabled && !passphrase?.trim()) {
+      throw new Error("Enter a passphrase to encrypt the profile.");
+    }
+    const encrypted = target.encryptionEnabled ? await encryptJson(next, passphrase!) : null;
+    // The new representation, settings and removal of old personal data are
+    // one write. A failed cleanup can leave a null key, never a plaintext copy.
+    await chrome.storage.local.set({
+      [SETTINGS_KEY]: target,
+      [PROFILE_KEY]: encrypted ? null : next,
+      [ENCRYPTED_PROFILE_KEY]: encrypted
+    });
+    await chrome.storage.local.remove(encrypted ? PROFILE_KEY : ENCRYPTED_PROFILE_KEY).catch(() => {});
+    if (encrypted) {
+      try {
+        await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
+      } catch {
+        return "locked";
+      }
+    } else {
+      try {
+        await clearPassphrase();
+      } catch {
+        return "session-error";
+      }
+    }
+    return "saved";
+  });
+}
+
+export function deleteProfile(): Promise<void> {
+  return updateProfile(async () => {
+    await clearPassphrase();
+    await chrome.storage.local.remove([
+      PROFILE_KEY, ENCRYPTED_PROFILE_KEY, SETTINGS_KEY, CACHE_KEY, CACHE_KEY_V1
+    ]);
+  });
 }

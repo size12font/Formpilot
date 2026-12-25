@@ -1,4 +1,43 @@
+import { z } from "zod";
 import type { Profile, ProfileField } from "./types";
+
+const labelled = { label: z.string(), primary: z.boolean().optional() };
+const optionalText = z.string().optional();
+const customFields = z.array(z.object({
+  key: z.string().trim().min(1),
+  label: z.string(),
+  value: z.string()
+}).strict()).refine((items) => new Set(items.map((item) => item.key)).size === items.length);
+
+// Reject unknown fields rather than silently dropping them on the next save.
+const profileSchema = z.object({
+  version: z.literal(1),
+  identity: z.object({
+    givenName: z.string(), familyName: z.string(), middleName: optionalText,
+    dateOfBirth: optionalText, gender: optionalText, nationality: optionalText,
+    placeOfBirth: optionalText
+  }).strict(),
+  contact: z.object({
+    emails: z.array(z.object({ ...labelled, value: z.string() }).strict()),
+    phones: z.array(z.object({ ...labelled, countryCode: z.string(), number: z.string() }).strict())
+  }).strict(),
+  addresses: z.array(z.object({
+    ...labelled, street: z.string(), streetNumber: optionalText, line2: optionalText,
+    city: z.string(), region: optionalText, postalCode: z.string(), country: z.string()
+  }).strict()),
+  documents: z.object({
+    passportNumber: optionalText, passportExpiry: optionalText, passportIssuingCountry: optionalText,
+    nationalId: optionalText, taxId: optionalText, driversLicense: optionalText
+  }).strict().optional(),
+  work: z.object({ company: optionalText, jobTitle: optionalText, website: optionalText }).strict().optional(),
+  custom: customFields
+}).strict();
+
+export function parseProfile(input: unknown): Profile {
+  const result = profileSchema.safeParse(input);
+  if (!result.success) throw new Error("Invalid FormPilot profile.");
+  return result.data as Profile;
+}
 
 export const EMPTY_PROFILE: Profile = {
   version: 1,
@@ -8,7 +47,7 @@ export const EMPTY_PROFILE: Profile = {
   },
   contact: {
     emails: [{ label: "primary", value: "", primary: true }],
-    phones: [{ label: "mobile", countryCode: "+1", number: "", primary: true }]
+    phones: [{ label: "mobile", countryCode: "", number: "", primary: true }]
   },
   addresses: [
     {
@@ -16,7 +55,7 @@ export const EMPTY_PROFILE: Profile = {
       street: "",
       city: "",
       postalCode: "",
-      country: "US",
+      country: "",
       primary: true
     }
   ],
@@ -47,15 +86,18 @@ export function flattenProfile(profile: Profile): ProfileField[] {
     push(`contact.emails[${index}].value`, `${email.label} email`, email.value);
   });
   profile.contact.phones.forEach((phone, index) => {
+    const number = phone.number.trim();
+    if (!number) return;
+    const code = phone.countryCode.trim();
     push(
       `contact.phones[${index}].number`,
       `${phone.label} phone`,
-      `${phone.countryCode}${phone.number}`
+      number.startsWith("+") ? number : `${code}${number}`
     );
     push(
       `contact.phones[${index}].countryCode`,
       `${phone.label} phone country code`,
-      phone.countryCode
+      number.startsWith("+") && !number.startsWith(code) ? "" : code
     );
   });
 

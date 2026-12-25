@@ -11,7 +11,12 @@ function bytesAsArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes));
+  // A large imported profile can exceed the argument limit of fromCharCode.
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 32768));
+  }
+  return btoa(binary);
 }
 
 function base64ToBytes(value: string): Uint8Array {
@@ -70,6 +75,7 @@ export async function decryptJson<T>(
   payload: EncryptedPayload,
   passphrase: string
 ): Promise<T> {
+  if (payload.v !== 1) throw new Error("Unsupported encrypted profile version.");
   const salt = base64ToBytes(payload.salt);
   const iv = base64ToBytes(payload.iv);
   const key = await deriveKey(passphrase, salt);

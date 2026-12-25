@@ -1,0 +1,251 @@
+import { h, render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProfileEditor } from "@/options/ProfileEditor";
+import { cloneEmptyProfile, flattenProfile, parseProfile } from "@/shared/profile";
+import { QA_PROFILE } from "@/shared/qaProfile";
+import {
+  CACHE_KEY, CACHE_KEY_V1, DEFAULT_SETTINGS, ENCRYPTED_PROFILE_KEY, PROFILE_KEY,
+  SESSION_PASSPHRASE_KEY, SETTINGS_KEY, deleteProfile, getProfile, loadProfile,
+  lockProfile, saveProfile, unlockProfile
+} from "@/shared/storage";
+
+function storageArea() {
+  const data: Record<string, unknown> = {};
+  return {
+    data,
+    get: vi.fn(async (key: string | string[]) => Object.fromEntries(
+      [key].flat().filter((name) => name in data).map((name) => [name, data[name]])
+    )),
+    set: vi.fn(async (entries: Record<string, unknown>) => { Object.assign(data, entries); }),
+    remove: vi.fn(async (key: string | string[]) => {
+      for (const name of [key].flat()) delete data[name];
+    })
+  };
+}
+
+let local: ReturnType<typeof storageArea>;
+let session: ReturnType<typeof storageArea>;
+const encrypted = { ...DEFAULT_SETTINGS, encryptionEnabled: true };
+const passphrase = "synthetic test only";
+
+beforeEach(() => {
+  local = storageArea();
+  session = storageArea();
+  vi.stubGlobal("chrome", {
+    storage: { local, session, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } }
+  });
+});
+
+afterEach(() => {
+  render(null, document.body);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("profile data", () => {
+  it("never proposes a default country or a phone code without a phone number", () => {
+    const profile = cloneEmptyProfile();
+    expect(flattenProfile(profile)).toEqual([]);
+    const phone = profile.contact.phones[0]!;
+    phone.countryCode = "+1";
+    phone.number = "  ";
+    expect(flattenProfile(profile)).toEqual([]);
+    phone.number = "+12025550147";
+    expect(flattenProfile(profile).map(({ value }) => value)).toEqual(["+12025550147", "+1"]);
+    phone.countryCode = "+351";
+    expect(flattenProfile(profile).map(({ value }) => value)).toEqual(["+12025550147"]);
+  });
+
+  it("rejects incomplete imports, unexpected versions, malformed fields and ambiguous custom keys", () => {
+    for (const change of [
+      { identity: null }, { version: 2 }, { addresses: [{}] }, { contact: { emails: [null] } },
+      { custom: [{ key: " ", label: "Team", value: "Test" }] },
+      { custom: [...QA_PROFILE.custom, ...QA_PROFILE.custom] }
+    ]) {
+      expect(() => parseProfile({ ...QA_PROFILE, ...change })).toThrow("Invalid FormPilot profile");
+    }
+  });
+});
+
+describe("profile lifecycle", () => {
+  it("encrypts, locks, verifies the passphrase, and returns to plaintext without stale copies", async () => {
+    await saveProfile(QA_PROFILE);
+    expect(await getProfile()).toEqual(QA_PROFILE);
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    expect(local.data[PROFILE_KEY]).toBeUndefined();
+    expect(local.data[ENCRYPTED_PROFILE_KEY]).toHaveProperty("v", 1);
+    expect(JSON.stringify(local.data)).not.toContain(QA_PROFILE.identity.givenName);
+    expect(JSON.stringify(local.data)).not.toContain(passphrase);
+    expect(await getProfile()).toEqual(QA_PROFILE);
+    await lockProfile();
+    vi.stubGlobal("__FORMPILOT_QA_PROFILE__", true);
+    expect(await getProfile()).toBeUndefined();
+    await expect(unlockProfile("incorrect")).rejects.toThrow("unlock");
+    expect(session.data[SESSION_PASSPHRASE_KEY]).toBeUndefined();
+    await expect(saveProfile(cloneEmptyProfile(), DEFAULT_SETTINGS)).rejects.toThrow("Unlock");
+    await expect(saveProfile(cloneEmptyProfile(), encrypted, "other")).rejects.toThrow("Unlock");
+    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+    await saveProfile(QA_PROFILE, DEFAULT_SETTINGS);
+    expect(local.data[PROFILE_KEY]).toEqual(QA_PROFILE);
+    expect(local.data[ENCRYPTED_PROFILE_KEY]).toBeUndefined();
+    expect(session.data[SESSION_PASSPHRASE_KEY]).toBeUndefined();
+  });
+
+  it("does not switch settings or replace the old profile on an unsuccessful save", async () => {
+    await saveProfile(QA_PROFILE);
+    await expect(saveProfile(QA_PROFILE, encrypted, " ")).rejects.toThrow("passphrase");
+    local.set.mockRejectedValueOnce(new Error("quota"));
+    await expect(saveProfile(cloneEmptyProfile(), encrypted, passphrase)).rejects.toThrow("quota");
+    expect(await getProfile()).toEqual(QA_PROFILE);
+    expect(local.data[SETTINGS_KEY]).toEqual(DEFAULT_SETTINGS);
+    expect(session.set).not.toHaveBeenCalled();
+  });
+
+  it("keeps stale session credentials from replacing an encrypted profile", async () => {
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    session.data[SESSION_PASSPHRASE_KEY] = "outdated";
+    expect(await loadProfile()).toMatchObject({ locked: true, profile: undefined });
+    await expect(saveProfile(cloneEmptyProfile(), DEFAULT_SETTINGS)).rejects.toThrow("Unlock");
+    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+  });
+
+  it("preserves interrupted legacy saves for recovery in settings only", async () => {
+    local.data[PROFILE_KEY] = QA_PROFILE;
+    local.data[SETTINGS_KEY] = encrypted;
+    expect(await getProfile()).toBeUndefined();
+    expect(await loadProfile()).toMatchObject({ profile: QA_PROFILE, interrupted: true });
+    expect(local.set).not.toHaveBeenCalled();
+  });
+
+  it("preserves concurrent edits and refuses an obsolete tab's encryption downgrade", async () => {
+    await saveProfile(QA_PROFILE);
+    const original = await loadProfile();
+    const updated = { ...QA_PROFILE, work: { company: "Updated" } };
+    await saveProfile(updated);
+    expect(await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", original)).toBe("changed");
+    expect(await getProfile()).toEqual(updated);
+    const beforeEncryption = await loadProfile();
+    await saveProfile(updated, encrypted, passphrase);
+    expect(await saveProfile(updated, DEFAULT_SETTINGS, "", beforeEncryption)).toBe("changed");
+    expect(local.data[PROFILE_KEY]).toBeUndefined();
+  });
+
+  it("can unlock large encrypted imports even if cleanup or session storage failed", async () => {
+    const large = { ...QA_PROFILE, custom: [{ key: "bio", label: "Bio", value: "é".repeat(90000) }] };
+    await saveProfile(QA_PROFILE);
+    local.remove.mockRejectedValueOnce(new Error("interrupted cleanup"));
+    session.set.mockRejectedValueOnce(new Error("session unavailable"));
+    expect(await saveProfile(large, encrypted, passphrase)).toBe("locked");
+    expect(local.data[PROFILE_KEY]).toBeNull();
+    expect(await getProfile()).toBeUndefined();
+    expect(await unlockProfile(passphrase)).toEqual(large);
+  });
+
+  it("removes local personal data and mappings without clearing unrelated keys", async () => {
+    Object.assign(local.data, { [CACHE_KEY]: {}, [CACHE_KEY_V1]: {}, unrelated: 1 });
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    await deleteProfile();
+    expect(local.data).toEqual({ unrelated: 1 });
+    expect(session.data).toEqual({});
+  });
+});
+
+function field(label: string) {
+  const match = [...document.querySelectorAll("label")].find((el) => el.textContent?.trim() === label);
+  if (!match?.control) throw new Error(`Missing field ${label}`);
+  return match.control as HTMLInputElement;
+}
+
+function enter(label: string, value: string) {
+  act(() => {
+    const input = field(label);
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function openEditor() {
+  await act(async () => { render(h(ProfileEditor, {}), document.body); });
+  await vi.waitFor(() => expect(document.querySelector("h1")).not.toBeNull());
+}
+
+async function importProfile(input: unknown) {
+  const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, "files", {
+    configurable: true,
+    value: [new File([JSON.stringify(input)], "profile.json", { type: "application/json" })]
+  });
+  await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+  await vi.waitFor(() => expect(document.querySelector("fieldset")?.disabled).toBe(false));
+}
+
+async function submit() {
+  await act(async () => {
+    document.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  });
+  await vi.waitFor(() => expect(document.querySelector("fieldset")?.disabled).toBe(false));
+}
+
+describe("profile editor", () => {
+  it("preserves imported secondary contacts and addresses on edit and save", async () => {
+    await openEditor();
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.emails.push({ label: "extra", value: "other@example.com" });
+    profile.contact.phones.push({ label: "extra", number: "2025550198", countryCode: "+1" });
+    profile.addresses.push({ ...profile.addresses[0]!, label: "extra", city: "Other" });
+    await importProfile(profile);
+    expect(field("Given name").value).toBe("Avery");
+    enter("Email", "new@example.com");
+    enter("Phone number", "2025550197");
+    enter("City", "New City");
+    await submit();
+    profile.contact.emails[0]!.value = "new@example.com";
+    profile.contact.phones[0]!.number = "2025550197";
+    profile.addresses[0]!.city = "New City";
+    expect(await getProfile()).toEqual(profile);
+  });
+
+  it("creates entries for empty arrays and leaves drafts untouched on bad imports", async () => {
+    const empty = { ...cloneEmptyProfile(), contact: { emails: [], phones: [] }, addresses: [] };
+    await saveProfile(empty);
+    await openEditor();
+    enter("Email", "draft@example.com");
+    enter("Phone number", "2025550197");
+    enter("City", "New City");
+    await importProfile({ version: 2 });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Import failed");
+    expect(field("Email").value).toBe("draft@example.com");
+    expect(await getProfile()).toEqual(empty);
+    enter("Custom fields (JSON)", "[null]");
+    await submit();
+    expect(document.activeElement).toBe(field("Custom fields (JSON)"));
+    expect(await getProfile()).toEqual(empty);
+    enter("Custom fields (JSON)", "[]");
+    await submit();
+    expect(await getProfile()).toMatchObject({
+      contact: { emails: [{ value: "draft@example.com" }], phones: [{ number: "2025550197" }] },
+      addresses: [{ city: "New City" }]
+    });
+  });
+
+  it("shows a retry action instead of opening a blank editor on a storage read error", async () => {
+    local.get.mockRejectedValueOnce(new Error("unavailable"));
+    await openEditor();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not read");
+    expect(document.querySelector("form")).toBeNull();
+  });
+
+  it("keeps encrypted details and Save out of the DOM while locked", async () => {
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    await lockProfile();
+    await openEditor();
+    expect(field("Passphrase").type).toBe("password");
+    expect(document.querySelector("button")?.textContent).toBe("Unlock profile");
+    expect(document.querySelector('input[type="email"]')).toBeNull();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(async () => { document.querySelector<HTMLButtonElement>("details .danger")!.click(); });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(await unlockProfile(passphrase)).toEqual(QA_PROFILE);
+  });
+});
