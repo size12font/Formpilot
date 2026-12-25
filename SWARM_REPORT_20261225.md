@@ -58,7 +58,7 @@ The most consequential findings were hidden frames receiving suggestions, one-ti
 - Public QA now checks each retained result and keeps new reports separate from historical evidence.
   The [15 experiments](CREATIVE_IDEAS_20261225.md) are ranked and critiqued, with implementation sketches for the top five.
 
-### Final checks
+### Earlier Wave 2 checks
 
 | Command | Result |
 | --- | --- |
@@ -73,3 +73,39 @@ Wave 2 reused the installed dependencies and ended with a production build.
 No item met the two-failure parking rule.
 The model tests used mocks.
 The public QA verdict logic was tested locally, and no live sites, paid inference, publishing or deployment ran.
+
+### Continuation review
+
+Reviewed all 65 files changed from `3b30530` through `20f2232`.
+The most serious remaining issues involved stale profile tabs, fields that changed on focus and reused answers on embedded forms.
+
+- A passphrase change now invalidates older editors.
+  Saving a replacement import clears the previous matches.
+  Chromium exposed a lost first click on settings, which the editor now handles on input.
+- Automatic suggestions respect primary records and leave conflicts for review.
+  Document numbers require a direct label.
+  Protected instructions, hidden frames, changed option labels and joined address lines now stop a write or fail verification.
+- The preview shows the embedded site beside the review controls and preserves multiline edits.
+  Saved matches are scoped to the host site and question.
+- QA builds now use `.output/qa/chrome-mv3` so fixture tests can no longer overwrite the production build in `dist/chrome-mv3`.
+- The [ranked experiments](CREATIVE_IDEAS_20261225.md) include critiques, five implementation sketches and reasons to change the order.
+  Idea 1 now takes successful demo users to the Chrome installation guide.
+  Installation lift remains unmeasured.
+
+### Final verification
+
+| Command | Result |
+| --- | --- |
+| `pnpm verify` | WXT preparation, TypeScript, all 299 Vitest tests in 32 files and the production Chrome MV3 build passed. |
+| `pnpm test:browser:fixtures` | 26 of 26 passed, including multiline edits, frames hidden on focus, changing instructions and a 320-pixel preview. |
+| `pnpm test:browser:production` | 3 of 3 passed with fresh profiles, including settings after reload, import, passphrase changes and deletion. |
+| `pnpm test:browser:site` | The site build and all 3 tests passed, including keyboard navigation, Undo and page metadata at 320 and 1360 pixels. |
+| `node scripts/capture-readme-screenshots.mjs` | Regenerated both README screenshots against local fixtures and inspected them. |
+| `git diff --check 3b30530..HEAD` | Passed. |
+
+All 17 production files had identical SHA-256 hashes before and after the QA build.
+Only the QA scripts contained the synthetic profile and page readiness marker.
+Browser checks ran in muted Chromium with local fixtures and synthetic profiles.
+Model calls used mocks.
+We did not test live public forms, publish or deploy.
+Nothing was parked.
