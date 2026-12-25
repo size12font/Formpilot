@@ -13,6 +13,11 @@ test("a clean install can save one field, edit a preview once, and delete its lo
   await expect(name).toHaveValue("");
   await editor.setViewportSize({ width: 375, height: 750 });
   expect(await editor.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(editor.getByLabel("Email", { exact: true })).toBeVisible();
+  const passport = editor.getByLabel("Passport number", { exact: true });
+  await expect(passport).toBeHidden();
+  await editor.locator("summary").filter({ hasText: "Documents" }).click();
+  await expect(passport).toBeVisible();
   await name.fill("Avery");
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(editor.getByRole("status")).toContainText("Saved.");
@@ -35,6 +40,7 @@ test("a clean install can save one field, edit a preview once, and delete its lo
   await expect(page.locator("#country")).toHaveValue("");
   await editor.reload();
   await expect(name).toHaveValue("Avery");
+  expect(await popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? [])).toEqual([]);
 
   editor.once("dialog", (dialog) => dialog.accept());
   await editor.getByRole("button", { name: "Delete profile" }).click();
@@ -44,4 +50,45 @@ test("a clean install can save one field, edit a preview once, and delete its lo
   expect(await popup.evaluate(() => chrome.storage.local.getKeys())).toEqual([]);
   await popup.reload();
   await expect(popup.getByRole("button", { name: "Create profile" })).toBeVisible();
+});
+
+test("shows imported records, requires valid dates and protects a newer profile from stale deletion", async ({
+  context, extensionId
+}) => {
+  const editor = await context.newPage();
+  const url = `chrome-extension://${extensionId}/options.html`;
+  await editor.goto(url);
+  const imported = {
+    version: 1,
+    identity: { givenName: "Taylor", familyName: "Example", dateOfBirth: "2001-02-29" },
+    contact: {
+      emails: [{ label: "work", value: "work@example.invalid" }, { label: "home", value: "home@example.invalid" }],
+      phones: []
+    },
+    addresses: [], custom: []
+  };
+  await editor.locator('input[type="file"]').setInputFiles({
+    name: "example.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(imported))
+  });
+  await expect(editor.getByLabel("Email 2 (home)")).toHaveValue("home@example.invalid");
+  const date = editor.getByLabel("Date of birth");
+  await expect(date).toHaveValue("2001-02-29");
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(date).toBeFocused();
+  expect(await editor.evaluate(async () => (await chrome.storage.local.get("profile")).profile)).toBeUndefined();
+  await date.fill("2000-02-29");
+  await save.click();
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  const stale = await context.newPage();
+  await stale.goto(url);
+  await expect(stale.getByLabel("Date of birth")).toHaveValue("2000-02-29");
+  await editor.getByLabel("Email 2 (home)").fill("updated@example.invalid");
+  await save.click();
+  await expect(editor.getByRole("status")).toContainText("Saved.");
+  stale.once("dialog", (dialog) => dialog.accept());
+  await stale.getByRole("button", { name: "Delete profile" }).click();
+  await expect(stale.getByRole("alert")).toContainText("Another tab changed");
+  await stale.reload();
+  await expect(stale.getByLabel("Email 2 (home)")).toHaveValue("updated@example.invalid");
 });
