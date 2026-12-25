@@ -144,6 +144,7 @@ export interface FieldDescriptor {
   required?: boolean | undefined;
   pattern?: string | undefined;
   label: string | null;
+  inferredLabel?: boolean | undefined;
   nearbyText: string;
   sectionHeading: string | null;
   options?: Array<{ value: string; text: string }> | undefined;

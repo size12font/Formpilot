@@ -82,6 +82,7 @@ const FieldDescriptorSchema = z.object({
   required: z.boolean().optional(),
   pattern: z.string().optional(),
   label: z.string().nullable(),
+  inferredLabel: z.boolean().optional(),
   nearbyText: z.string(),
   sectionHeading: z.string().nullable(),
   options: z.array(z.object({ value: z.string(), text: z.string() })).optional(),
