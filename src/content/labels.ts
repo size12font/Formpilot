@@ -1,4 +1,5 @@
 import { domRootFor, type DomRoot } from "./domRoots";
+import { protectedTextReason } from "../shared/safety";
 
 function cleanText(value: string | null | undefined, limit = 160): string {
   return (value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -46,6 +47,17 @@ function textByIds(ids: string, root: Document | ShadowRoot): string {
     if (element) elements.push(element);
   });
   return elements.map(elementText).filter(Boolean).join(" ");
+}
+
+// Instructions can be visually hidden, or appear only when a control gets
+// focus. Check them locally without copying help or error text into the plan.
+export function protectedInstructions(element: Element) {
+  const ids = element.getAttribute("aria-describedby");
+  return protectedTextReason([
+    element.getAttribute("title"),
+    element.getAttribute("aria-description"),
+    ids && textByIds(ids, domRootFor(element))
+  ].filter(Boolean).join(" | "));
 }
 
 function nativeLabels(element: Element, root: DomRoot): string[] {

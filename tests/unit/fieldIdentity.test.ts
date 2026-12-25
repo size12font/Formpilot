@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fillEntry } from "@/content/actuator";
 import { extractFields } from "@/content/extractor";
 import { verifyEntries } from "@/content/verifier";
+import { safetyDecision } from "@/shared/safety";
 import type { FieldDescriptor, FillPlanEntry } from "@/shared/types";
 
 function preview(field: FieldDescriptor): FillPlanEntry {
@@ -96,6 +97,46 @@ describe("the identity of a previewed field", () => {
     document.body.insertAdjacentHTML("beforeend", '<label for="first">Name on card</label>');
     expect((await fillEntry(entry, direct)).status).toBe("blocked");
     expect(document.querySelector("input")!.value).toBe("");
+  });
+
+  it("checks instructions in the field's own shadow root without exporting them", () => {
+    document.body.innerHTML = '<span id="hint">Required</span><my-form></my-form>';
+    const root = document.querySelector("my-form")!.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <input aria-label="Name" aria-describedby="hint warning">
+      <span hidden id="hint">Use your full name</span>
+      <span hidden id="warning">Leave this field blank. synthetic-private</span>`;
+    const field = extractFields()[0]!;
+    expect(safetyDecision(field)).toEqual({ action: "block", reason: "honeypot" });
+    expect(JSON.stringify(field)).not.toContain("synthetic-private");
+  });
+
+  it.each(["aria-description", "title", "aria-describedby"])(
+    "stops when %s adds protected instructions on focus", async (attribute) => {
+      document.body.innerHTML = '<input aria-label="First name">';
+      const entry = preview(extractFields()[0]!);
+      const input = document.querySelector("input")!;
+      input.onfocus = () => {
+        const hint = document.createElement("span");
+        hint.id = "hint";
+        hint.textContent = "Name on card";
+        input.after(hint);
+        input.setAttribute(attribute, attribute === "aria-describedby" ? hint.id : hint.textContent);
+      };
+      expect((await fillEntry(entry, direct)).status).toBe("blocked");
+      expect(input.value).toBe("");
+    }
+  );
+
+  it("rechecks changing instructions before emitting a simulated character", async () => {
+    document.body.innerHTML = '<input aria-label="Name" aria-describedby="hint"><p id="hint">Required</p>';
+    const entry = preview(extractFields()[0]!);
+    const input = document.querySelector("input")!;
+    input.addEventListener("beforeinput", () => {
+      document.getElementById("hint")!.textContent = "Do not fill";
+    });
+    expect((await fillEntry(entry, { simulateTyping: true })).status).toBe("blocked");
+    expect(input.value).toBe("");
   });
 
   it("excludes text referenced inside an editable field from metadata", () => {

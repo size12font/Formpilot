@@ -1,4 +1,4 @@
-import { elementText, nearestSectionHeading, nearestText, prepareTextIndex, resolveLabel } from "./labels";
+import { elementText, nearestSectionHeading, nearestText, prepareTextIndex, protectedInstructions, resolveLabel } from "./labels";
 import { activeModal, collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
 import type {
   ControlKind,
@@ -354,6 +354,7 @@ export function descriptorForFieldId(fieldId: string): FieldDescriptor | null {
   const snapshot = snapshotByFieldId.get(fieldId);
   const element = resolveFieldElement(fieldId);
   if (!snapshot || !element || !isInteractable(element) || !isVisible(element)) return null;
+  if (protectedInstructions(element)) return null;
   if (snapshot.menuId && menuId(element) !== snapshot.menuId) return null;
   return { ...snapshot.descriptor, currentValue: hasValue(element) ? "prefilled" : undefined };
 }
@@ -386,6 +387,7 @@ function descriptorFor(
   };
   const options = optionsFor(element);
   const nearbyText = nearestText(element, textIndex);
+  const protection = protectedInstructions(element);
   const descriptor: FieldDescriptor = {
     id,
     frameId: frame.frameId,
@@ -401,7 +403,7 @@ function descriptorFor(
     formKey: form.key,
     occurrence,
     controlKind: controlKind(element),
-    safetySignals: ["visible"],
+    safetySignals: protection ? ["visible", protection] : ["visible"],
     tag: element.tagName.toLowerCase(),
     label: resolveLabel(element, root, nearbyText),
     nearbyText,
