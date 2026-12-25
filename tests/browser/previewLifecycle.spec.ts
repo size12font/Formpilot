@@ -206,3 +206,24 @@ test("skips hidden frame hosts and rechecks an embedded form before filling", as
   await expect(popup.locator("main")).toHaveAttribute("data-diagnostics", /"ready":0/);
   await expect(page.locator("#top-email")).toHaveValue("keep@example.invalid");
 });
+
+test("keeps the preview usable inside a native modal and excludes inert forms", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText = "transform: translateY(1px); overflow: hidden";
+    dialog.innerHTML = '<form><label>Email<input type="email" id="modal-email"></label><button>Send</button></form>';
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  const popup = await preview(page, extensionId, tabId);
+  await expect(popup.locator("main")).toHaveAttribute("data-diagnostics", /"extractedFields":1/);
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("#modal-email")).toHaveValue("avery.example@example.com");
+  await expect(page.locator("#email")).toHaveValue("");
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(overlay)).toHaveCount(0);
+  await expect(page.locator("dialog")).toBeVisible();
+  await expect.poll(() => requestCount(popup)).toBe(0);
+});

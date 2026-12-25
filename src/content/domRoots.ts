@@ -51,3 +51,17 @@ export function collectDomRoots(
   visit(root);
   return roots;
 }
+
+// A native modal makes the rest of its document inert. Follow focus through
+// shadow hosts to find the innermost dialog, even inside a closed component.
+export function activeModal(): HTMLDialogElement | null {
+  let root: DomRoot | null = document;
+  let modal: HTMLDialogElement | null = null;
+  while (root) {
+    const focused: Element | null = root.activeElement;
+    modal = focused?.closest<HTMLDialogElement>("dialog:modal") ??
+      root.querySelector<HTMLDialogElement>("dialog:modal") ?? modal;
+    root = focused ? openOrClosedShadowRoot(focused) : null;
+  }
+  return modal;
+}

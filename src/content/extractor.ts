@@ -1,5 +1,5 @@
 import { elementText, nearestSectionHeading, nearestText, prepareTextIndex, resolveLabel } from "./labels";
-import { collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
+import { activeModal, collectDomRoots, domRootFor, domRootScope, type DomRoot } from "./domRoots";
 import type {
   ControlKind,
   FieldDescriptor,
@@ -55,10 +55,13 @@ function composedParent(element: Element): Element | null {
 
 function safetySignals(element: Element): string[] {
   const signals: string[] = [];
+  const modal = activeModal();
+  let insideModal = !modal;
   const rect = element.getBoundingClientRect();
   // closest() stops at a shadow root and opacity isn't inherited. Check the
   // rendered chain, including slots and shadow hosts, before every write.
   for (let node: Element | null = element; node; node = composedParent(node)) {
+    if (node === modal) insideModal = true;
     if (node.matches("[hidden],[aria-hidden='true' i],[inert],[aria-disabled='true' i]")) {
       return ["hidden-ancestor"];
     }
@@ -71,6 +74,7 @@ function safetySignals(element: Element): string[] {
       return ["clipped"];
     }
   }
+  if (!insideModal) return ["inert"];
   // Rendered controls below the fold remain actionable. Negative document
   // coordinates and horizontally displaced controls can still be honeypots.
   if (rect.right + scrollX < 0 || rect.bottom + scrollY < 0 || rect.left > innerWidth) {

@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { activeModal } from "../domRoots";
 import { highlightField } from "../highlight";
 import type { FillPlan, FillPlanEntry, MappingCorrection, VerifyResult } from "../../shared/types";
 
@@ -254,6 +255,7 @@ function Overlay(props: OverlayProps) {
 
 const STYLE = `
   :host { all: initial; color-scheme: light; }
+  :host([popover]) { padding: 0; border: 0; width: 0; height: 0; overflow: visible; }
   .fp-panel {
     position: fixed;
     top: 16px;
@@ -344,10 +346,21 @@ export function mountOverlay(props: OverlayProps): void {
   style.textContent = STYLE;
   const root = document.createElement("div");
   shadow.append(style, root);
-  document.documentElement.append(host);
+  const modal = activeModal();
+  if (modal) {
+    // A sibling of a modal is inert regardless of z-index. Use a manual
+    // popover inside it so the dialog's clipping and transforms do not apply.
+    host.popover = "manual";
+    modal.append(host);
+    host.showPopover();
+    modal.addEventListener("close", closeOverlay, { once: true });
+  } else {
+    document.documentElement.append(host);
+  }
   cleanup = () => {
     cleanup = undefined;
-    const restoreFocus = document.activeElement === host;
+    modal?.removeEventListener("close", closeOverlay);
+    const restoreFocus = Boolean(shadow.activeElement);
     render(null, root);
     host.remove();
     highlightField(null);
