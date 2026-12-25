@@ -53,6 +53,16 @@ export const test = base.extend<{
 
 export { expect };
 
+export async function preview(page: Page, extensionId: string, tabId: number) {
+  const popup = await page.context().newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Preview this form" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await expect(page.locator("[data-formpilot-overlay]")).toHaveCount(1);
+  await page.bringToFront();
+  return popup;
+}
+
 // The extension deliberately mounts into a closed shadow root. Interact with
 // the actual controls through the accessibility tree, as a keyboard user would.
 export async function focusButton(page: Page, name: string) {

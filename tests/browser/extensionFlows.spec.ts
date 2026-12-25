@@ -1,48 +1,4 @@
-import { test, expect, fill, focusButton } from "./fixtures";
-
-async function fillViaPopup(
-  page: import("@playwright/test").Page,
-  extensionId: string,
-  tabId: number
-): Promise<void> {
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.locator("p")).toHaveText("Preview ready.");
-  await popup.evaluate(async () => {
-    const all = await chrome.storage.session.get(null);
-    const request = Object.values(all).find(
-      (value) => Boolean(value && typeof value === "object" && "plan" in value)
-    ) as {
-      requestId: string;
-      plan: {
-        selectedFormKey?: string;
-        entries: Array<{
-          fieldId: string;
-          formKey?: string;
-          profileKey: string;
-          transform: string;
-          value: string;
-          status: string;
-        }>;
-      };
-    } | undefined;
-    if (!request) throw new Error("active FormPilot request missing");
-    const entries = request.plan.entries.filter((entry) => entry.status === "ready");
-    await chrome.runtime.sendMessage({
-      kind: "EXECUTE_REQUEST",
-      requestId: request.requestId,
-      selections: entries.map((entry) => ({
-        fieldId: entry.fieldId,
-        enabled: true,
-        profileKey: entry.profileKey,
-        transform: entry.transform,
-        value: entry.value
-      }))
-    });
-  });
-  await popup.close();
-}
+import { test, expect, fill, focusButton, preview } from "./fixtures";
 
 test("fills plain fixture through popup and background routing", async ({
   openTarget,
@@ -51,7 +7,8 @@ test("fills plain fixture through popup and background routing", async ({
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/plain/contact.html"
   );
-  await fillViaPopup(page, extensionId, tabId);
+  await preview(page, extensionId, tabId);
+  await fill(page, 5, "Filled and verified 5 fields.");
 
   await expect(page.locator("#first")).toHaveValue("Avery");
   await expect(page.locator("#last")).toHaveValue("Example");
@@ -90,12 +47,8 @@ test("keeps Fill action visible and clickable for long previews", async ({
     }
   });
 
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.locator("p")).toHaveText("Preview ready.");
+  const popup = await preview(page, extensionId, tabId);
   await popup.close();
-  await expect(page.locator("[data-formpilot-overlay='true']")).toHaveCount(1);
 
   const cdp = await page.context().newCDPSession(page);
   const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -133,10 +86,7 @@ test("fills top and cross-origin child frames without collisions", async ({
     "http://127.0.0.1:8765/fixtures/frames/top.html"
   );
   await page.setViewportSize({ width: 320, height: 480 });
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await preview(page, extensionId, tabId);
   const child = page.frames().find((frame) => frame.url().includes("localhost:8766"));
   expect(child).toBeDefined();
   await fill(page, 1, "Filled and verified 1 field.");
@@ -155,7 +105,8 @@ test("keeps policy-protected controls unchanged", async ({ openTarget, extension
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/regressions/policy.html"
   );
-  await fillViaPopup(page, extensionId, tabId);
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Filled and verified 1 field.");
 
   await expect(page.locator("#safe-email")).toHaveValue("avery.example@example.com");
   await expect(page.locator("#prefilled")).toHaveValue("keep me");
@@ -168,7 +119,8 @@ test("re-resolves controlled replacement fields", async ({ openTarget, extension
   const { page, tabId } = await openTarget(
     "http://127.0.0.1:8765/fixtures/reactive/replacement.html"
   );
-  await fillViaPopup(page, extensionId, tabId);
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.locator("#reactive-email")).toHaveValue("avery.example@example.com");
 });
 
@@ -182,7 +134,8 @@ test("fills below-fold formless controls and placeholder selects without submiss
       </select></label><input id="password" type="password"></main>`;
   });
   const before = page.url();
-  await fillViaPopup(page, extensionId, tabId);
+  await preview(page, extensionId, tabId);
+  await fill(page, 2, "Filled and verified 2 fields.");
   await expect(page.locator("#email")).toHaveValue("avery.example@example.com");
   await expect(page.locator("#country")).toHaveValue("US");
   await expect(page.locator("#password")).toHaveValue("");
@@ -195,7 +148,8 @@ test("fills a same-origin iframe form", async ({ openTarget, extensionId }) => {
     document.body.innerHTML = `<iframe title="same-origin" src="/fixtures/frames/child.html"></iframe>`;
   });
   await expect(page.frameLocator("iframe").locator("#child-email")).toBeVisible();
-  await fillViaPopup(page, extensionId, tabId);
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.frameLocator("iframe").locator("#child-email")).toHaveValue("avery.example@example.com");
 });
 

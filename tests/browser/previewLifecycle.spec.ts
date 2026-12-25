@@ -1,18 +1,7 @@
-import type { Page } from "@playwright/test";
-import { test, expect, expectPreviewText, fill, focusButton, requestCount } from "./fixtures";
+import { test, expect, expectPreviewText, fill, focusButton, preview, requestCount } from "./fixtures";
 
 const base = "http://127.0.0.1:8765/fixtures/";
 const overlay = "[data-formpilot-overlay='true']";
-
-async function preview(page: Page, extensionId: string, tabId: number) {
-  const popup = await page.context().newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Preview this form" }).click();
-  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
-  await expect(page.locator(overlay)).toHaveCount(1);
-  await page.bringToFront();
-  return popup;
-}
 
 test("reviews the next wizard step from the preview and Escape clears the request", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "wizard/linear.html");
