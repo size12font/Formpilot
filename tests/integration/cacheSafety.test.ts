@@ -92,11 +92,59 @@ describe("cache v2", () => {
     for (const change of [
       { sectionHeading: "Billing" },
       { placeholder: "Recipient email" },
+      { nearbyText: "Alternate recipient" },
+      { inferredLabel: true },
       { controlKind: "combobox" as const },
       { maxLength: 8 }
     ]) {
       expect(await formSignature(url, [{ ...original, ...change }])).not.toBe(signature);
     }
+  });
+
+  it("limits an embedded correction to its host site and a known frame origin", async () => {
+    const frameOrigin = "https://forms.test";
+    const topOrigin = "https://one.test";
+    const embedded = (documentId: string): FieldDescriptor => ({
+      ...field, frameId: 1, type: "text", name: "ref", label: "Reference",
+      ref: {
+        documentId, frameId: 1, formKey: "contact", localId: "0", occurrence: 0,
+        locator: { formKey: "contact", tag: "input", occurrence: 0 }
+      }
+    });
+    const options = {
+      url: frameOrigin + "/widget", profile: QA_PROFILE, pageLang: "en", pageTitle: "Contact",
+      frameOrigin, topOrigin
+    };
+    const original = [embedded("initial")];
+    const correction = [{ fieldId: field.id, profileKey: "work.company", transform: "none" as const }];
+    const plan = await createFillPlan({ ...options, fields: original });
+    await saveMappings(plan.signature, original, correction);
+    expect(JSON.stringify(data.get(CACHE_KEY))).not.toContain("forms.test");
+    const reload = { ...options, fields: [embedded("reload")] };
+    expect((await createFillPlan(reload)).entries[0]?.value).toBe("Example Labs");
+    expect((await createFillPlan({ ...reload, topOrigin: "https://two.test" })).entries[0]?.value).toBe("");
+
+    for (const untrusted of [
+      { frameOrigin: "null" }, { frameOrigin: undefined }, { frameOrigin: "https://changed.test" },
+      { topOrigin: "null" }, { topOrigin: undefined }
+    ]) {
+      const first = await createFillPlan({ ...options, fields: original, ...untrusted });
+      const next = await createFillPlan({ ...reload, ...untrusted });
+      expect(next.signature).not.toBe(first.signature);
+      expect(next.entries[0]?.value).toBe("");
+    }
+  });
+
+  it("recomputes a repeated wizard question when only the adjacent instruction changes", async () => {
+    const fields = [{ ...field, type: "text", name: "input", label: "Your answer", nearbyText: "Company" }];
+    const options = { fields, url: "https://example.test/wizard", profile: QA_PROFILE, pageLang: "en", pageTitle: "" };
+    const first = await createFillPlan(options);
+    expect(first.entries[0]?.value).toBe("Example Labs");
+    await saveVerifiedMappings(first.signature, fields, first.entries, [
+      { fieldId: field.id, status: "ok", expected: "Example Labs", actual: "Example Labs" }
+    ]);
+    fields[0]!.nearbyText = "First name";
+    expect((await createFillPlan(options)).entries[0]?.value).toBe("Avery");
   });
 
   it("replans split numbers when the saved phone changes", async () => {

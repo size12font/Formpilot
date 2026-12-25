@@ -508,11 +508,13 @@ export async function createFillPlan(options: {
   fields: FieldDescriptor[];
   profile: Profile;
   url: string;
+  frameOrigin?: string | undefined;
+  topOrigin?: string | undefined;
   pageLang: string;
   pageTitle: string;
   screenshot?: Blob;
 }): Promise<FillPlan> {
-  const signature = await formSignature(options.url, options.fields);
+  const signature = await formSignature(options.url, options.fields, options);
   const cachedCandidates = await getCachedMappings(signature, options.fields);
 
   const profileKeys = flattenProfile(options.profile).map((item) => item.key);

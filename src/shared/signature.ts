@@ -17,6 +17,8 @@ export function fieldKey(field: FieldDescriptor): string {
     field.domId ?? "",
     field.autocomplete ?? "",
     field.label ?? "",
+    field.inferredLabel ?? false,
+    field.nearbyText,
     field.placeholder ?? "",
     field.sectionHeading ?? "",
     field.form?.label ?? "",
@@ -36,11 +38,24 @@ export async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
-export async function formSignature(url: string, fields: FieldDescriptor[]): Promise<string> {
+export async function formSignature(
+  url: string,
+  fields: FieldDescriptor[],
+  origins: { frameOrigin?: string | undefined; topOrigin?: string | undefined } = {}
+): Promise<string> {
   const parsed = new URL(url);
+  const first = fields[0];
+  const embedded = first !== undefined && first.frameId !== 0;
+  const topOrigin = embedded ? origins.topOrigin : parsed.origin;
+  const frameOrigin = origins.frameOrigin ?? (embedded ? undefined : parsed.origin);
+  // A third-party provider can show the same form on unrelated sites.
+  // Sandboxed frames can also have normal-looking URLs but opaque origins.
+  const reusable = parsed.origin !== "null" && frameOrigin === parsed.origin &&
+    topOrigin && URL.canParse(topOrigin) && new URL(topOrigin).origin !== "null";
   const payload = JSON.stringify([
+    topOrigin,
     parsed.origin,
-    parsed.origin === "null" ? fields[0]?.ref?.documentId : normalizePathname(parsed.pathname),
+    reusable ? normalizePathname(parsed.pathname) : first?.ref?.documentId ?? crypto.randomUUID(),
     fields.map(fieldKey).sort()
   ]);
   return sha256Hex(payload);
