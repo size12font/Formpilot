@@ -91,6 +91,26 @@ describe("the identity of a previewed field", () => {
     expect(input.value).toBe("");
   });
 
+  it("marks only labels inferred from proximity", () => {
+    document.body.innerHTML = `
+      <span>Passport number</span>
+      <input><input title="First name"><input placeholder="City">
+      <label>Street<input></label><input aria-label="Country">`;
+    const fields = extractFields();
+    expect(fields.map(({ label, inferredLabel }) => [label, inferredLabel])).toEqual([
+      ["Passport number", true], ["First name", undefined], ["City", undefined],
+      ["Street", undefined], ["Country", undefined]
+    ]);
+  });
+
+  it("rejects a nearby copy of a label that lost its explicit association", async () => {
+    document.body.innerHTML = '<label for="answer">Passport number</label><input id="answer">';
+    const entry = preview(extractFields()[0]!);
+    document.querySelector("label")!.removeAttribute("for");
+    expect((await fillEntry(entry, direct)).status).toBe("blocked");
+    expect(document.querySelector("input")!.value).toBe("");
+  });
+
   it("checks every associated label before writing", async () => {
     document.body.innerHTML = '<label for="first">Name</label><input id="first">';
     const entry = preview(extractFields()[0]!);

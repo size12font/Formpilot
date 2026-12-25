@@ -75,23 +75,24 @@ function nativeLabels(element: Element, root: DomRoot): string[] {
   return labels;
 }
 
-export function resolveLabel(element: Element, root: DomRoot, nearbyText?: string): string | null {
+export function resolveLabel(
+  element: Element,
+  root: DomRoot,
+  nearbyText?: string
+): { label: string | null; inferredLabel?: true } {
   const native = nativeLabels(element, root);
   const labelledBy = element.getAttribute("aria-labelledby");
   const referenced = labelledBy ? cleanText(textByIds(labelledBy, root)) : "";
   const aria = cleanText(element.getAttribute("aria-label"));
   // A visible label must not mask a conflicting accessible name, or vice versa.
   const labels = [...new Set([...native, referenced, aria].filter(Boolean))];
-  if (labels.length) return labels.join(" / ");
+  if (labels.length) return { label: labels.join(" / ") };
 
-  const placeholder = cleanText(element.getAttribute("placeholder"));
-  if (placeholder) return placeholder;
+  const hint = cleanText(element.getAttribute("placeholder")) || cleanText(element.getAttribute("title"));
+  if (hint) return { label: hint };
 
   const nearby = nearbyText ?? nearestText(element);
-  if (nearby) return nearby;
-
-  const title = cleanText(element.getAttribute("title"));
-  return title || null;
+  return nearby ? { label: nearby, inferredLabel: true } : { label: null };
 }
 
 export function nearestText(element: Element, index = prepareTextIndex(domRootFor(element))): string {

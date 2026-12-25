@@ -170,7 +170,7 @@ export function nativeOptions(element: HTMLSelectElement) {
 }
 
 export function radioLabel(radio: HTMLInputElement): string {
-  return resolveLabel(radio, domRootFor(radio), "") || radio.value;
+  return resolveLabel(radio, domRootFor(radio), "").label || radio.value;
 }
 
 export function radioOptions(element: HTMLInputElement) {
@@ -352,6 +352,7 @@ export function resolveFieldElement(fieldId: string): Element | null {
     if (!element || matches.length !== 1 || seenCandidates.has(element)) return null;
   }
   // A wizard can reuse the exact same DOM node for a different question.
+  const { label, inferredLabel } = resolveLabel(element, domRootFor(element));
   if (
     formOwner(element) !== snapshot.owner ||
     controlKind(element) !== descriptor.controlKind ||
@@ -359,7 +360,7 @@ export function resolveFieldElement(fieldId: string): Element | null {
       element.maxLength !== (descriptor.maxLength ?? -1)) ||
     (element.getAttribute("autocomplete") || undefined) !== descriptor.autocomplete ||
     (element.getAttribute("placeholder") || undefined) !== descriptor.placeholder ||
-    resolveLabel(element, domRootFor(element)) !== descriptor.label ||
+    label !== descriptor.label || inferredLabel !== descriptor.inferredLabel ||
     nearestSectionHeading(element) !== descriptor.sectionHeading
   ) return null;
   return element;
@@ -420,7 +421,7 @@ function descriptorFor(
     controlKind: controlKind(element),
     safetySignals: protection ? ["visible", protection] : ["visible"],
     tag: element.tagName.toLowerCase(),
-    label: resolveLabel(element, root, nearbyText),
+    ...resolveLabel(element, root, nearbyText),
     nearbyText,
     sectionHeading: nearestSectionHeading(element),
     bbox: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
