@@ -69,6 +69,24 @@ test("reports a cleared value and does not learn it", async ({ openTarget, exten
   expect(await popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? [])).toEqual([]);
 });
 
+test("stops a write if a field requests a blank answer on focus", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<form><label>Email<input type="email"></label><p id="hint"></p></form>';
+    const input = document.querySelector("input")!;
+    input.addEventListener("focus", () => {
+      document.querySelector("#hint")!.textContent = "Leave this field blank.";
+      input.setAttribute("aria-describedby", "hint");
+    });
+    input.addEventListener("input", () => { document.body.dataset.written = "true"; });
+  });
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Verified 0 of 1.");
+  await expect(page.locator("#hint")).toHaveText("Leave this field blank.");
+  await expect(page.locator("input")).toHaveValue("");
+  await expect(page.locator("body")).not.toHaveAttribute("data-written", "true");
+});
+
 test("uses a delayed owned listbox and never presses Enter or submits the form", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "aria/combobox.html");
   await page.evaluate(() => {
