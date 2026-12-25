@@ -107,12 +107,37 @@ test("starts keyboard review at the first suggestion and exposes the proposed an
 test("leaves a usable next action when the visitor completes the last field during review", async ({ page }) => {
   const action = page.locator("#fill-action");
   await action.click();
-  for (const input of await page.locator("#sample-form input").all()) await input.fill("example");
+  for (const input of await page.locator("#sample-form input:not(#demo-country)").all()) {
+    await input.fill("example");
+  }
+  await page.locator("#demo-country").pressSequentially("Portugal");
   await expect(action).toHaveText("Try another form", { timeout: 2_000 });
   await expect(action).toBeEnabled();
   await expect(page.locator(".install-link")).toBeHidden();
   await expect(page.getByRole("status")).toContainText("Nothing was changed.");
   await page.locator("#demo-email").clear();
+  await expect(action).toHaveText("Preview autofill");
+  await expect(page.getByRole("status")).toContainText("Preview autofill is available again.");
   await action.click();
   await expect(action).toHaveText("Fill 1 field");
+});
+
+test("keeps a field skipped at confirmation empty if cleared during the fill", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.getByRole("button", { name: "Preview autofill" }).click();
+  const country = page.locator("#demo-country");
+  await country.fill("Portugal");
+  const suggestion = page.getByRole("checkbox", { name: "Fill country" });
+  await expect(suggestion).toBeDisabled();
+  await expect(suggestion).not.toBeChecked();
+
+  // Pause the animation so the edit reliably lands before the first write.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 10_000));
+  await page.getByRole("button", { name: "Fill 5 fields" }).press("Enter");
+  await country.clear();
+  await page.clock.runFor(2_000);
+  await expect(page.getByRole("button", { name: "Undo fill" })).toBeVisible();
+  await expect(country).toHaveValue("", { timeout: 2_000 });
+  await expect(page.getByRole("status")).toContainText("5 fields filled.");
 });

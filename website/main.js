@@ -156,12 +156,15 @@ function renderForm(type, notify = false) {
     );
 }
 
-function updateReview() {
-  if (filledCount() === forms[currentForm].fields.length) return showComplete();
-  const available = forms[currentForm].fields.filter(
+function selectedEmptyFields() {
+  return forms[currentForm].fields.filter(
     ([key]) => selected.has(key) && !inputFor(key).value.trim(),
   );
-  const count = available.length;
+}
+
+function updateReview() {
+  if (filledCount() === forms[currentForm].fields.length) return showComplete();
+  const count = selectedEmptyFields().length;
   setAction(
     count
       ? `Fill ${count} ${count === 1 ? "field" : "fields"}`
@@ -234,9 +237,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function fill() {
   if (state !== "review" || !selected.size) return;
   const token = ++runId;
-  const matches = forms[currentForm].fields.filter(([key]) =>
-    selected.has(key),
-  );
+  const matches = selectedEmptyFields();
   setState("filling");
   shell.setAttribute("aria-busy", "true");
   pilot.querySelectorAll("input").forEach((input) => {
@@ -347,7 +348,13 @@ fieldsContainer.addEventListener("input", (event) => {
   filledValues.delete(wrapper.dataset.field);
   updateProgress();
   if (state === "review") return updateReview();
-  if ((state === "filled" && !filledValues.size) || state === "complete") renderIdle();
+  if (
+    (state === "filled" && !filledValues.size) ||
+    (state === "complete" && !event.target.value.trim())
+  ) {
+    renderIdle();
+    announce("Preview autofill is available again.");
+  }
 });
 
 document
