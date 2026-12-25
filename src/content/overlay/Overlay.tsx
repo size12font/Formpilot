@@ -2,13 +2,14 @@ import { render } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { activeModal } from "../domRoots";
 import { highlightField } from "../highlight";
-import type { FillPlan, FillPlanEntry, MappingCorrection, VerifyResult } from "../../shared/types";
+import type { FillPlan, FillPlanEntry, MappingCorrection, RequestFillResponse, VerifyResult } from "../../shared/types";
 
 export interface OverlayProps {
   plan: FillPlan;
   profileFields: Array<{ key: string; label: string }>;
   onCancel: () => void;
   onFill: (entries: FillPlanEntry[]) => Promise<VerifyResult[]>;
+  onReviewStep: (formKey: string) => Promise<RequestFillResponse | null>;
   onSave: (corrections: MappingCorrection[]) => Promise<void>;
   onHighlight: (fieldId: string | null) => void;
   onCorrect: (correction: MappingCorrection) => Promise<FillPlanEntry | null>;
@@ -17,6 +18,7 @@ export interface OverlayProps {
 interface RowState extends FillPlanEntry {
   enabled: boolean;
   edited: boolean;
+  textEdited?: boolean;
   result?: VerifyResult["status"] | undefined;
 }
 
@@ -64,9 +66,10 @@ function statusLabel(row: RowState): string {
 
 function Overlay(props: OverlayProps) {
   const [rows, setRows] = useState<RowState[]>(props.plan.entries.map((entry) => ({
-    ...entry, enabled: entry.status === "ready", edited: false
+    ...entry, enabled: entry.status === "ready" && entry.newOnStep !== false, edited: false
   })));
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<"confirm" | "reading" | "retry">();
   const restore = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (busy || !restore.current) return;
@@ -74,6 +77,9 @@ function Overlay(props: OverlayProps) {
     restore.current = null;
   }, [busy]);
   const summary = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (review) summary.current?.focus({ preventScroll: true });
+  }, [review]);
   const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
   const forms = props.plan.forms ?? [];
   const [selectedFormKey, setSelectedFormKey] = useState(
@@ -97,6 +103,31 @@ function Overlay(props: OverlayProps) {
     control?.focus({ preventScroll: true });
   };
   const corrections = visibleRows.filter((row) => row.edited && row.status === "ready");
+  const refreshed = visibleRows.some((row) => row.newOnStep !== undefined);
+  const canReview = refreshed || visibleRows.some((row) => row.result);
+  const newFields = visibleRows.filter((row) => row.newOnStep).length;
+
+  const reviewStep = async () => {
+    if (busy || !selectedFormKey) return;
+    if (!review && rows.some((row) =>
+      (row.edited && row.status === "ready") || (row.textEdited && row.result !== "ok")
+    )) {
+      setNotice({ message: "A new preview drops unsaved choices and edits. Values on the page will stay as they are." });
+      setReview("confirm");
+      return;
+    }
+    setReview("reading");
+    setNotice({ message: "Checking this form for new fields…" });
+    try {
+      const result = await props.onReviewStep(selectedFormKey);
+      if (result?.ok) return; // The new preview has replaced this one.
+      setNotice({ message: result?.message ?? "This preview expired. Open a new preview.", error: true });
+    } catch {
+      setNotice({ message: "Could not read this form. Open a new preview.", error: true });
+    }
+    // Extraction has retired the old field references. Never offer a stale Fill.
+    setReview("retry");
+  };
 
   const updateRow = (fieldId: string, patch: Partial<RowState>) => {
     setNotice(undefined);
@@ -114,7 +145,7 @@ function Overlay(props: OverlayProps) {
       if (!entry || entry.status === "blocked") throw new Error("Preview unavailable");
       updateRow(row.fieldId, {
         selectedOptionValue: undefined, warning: undefined,
-        ...entry, enabled: entry.status === "ready", edited: true
+        ...entry, enabled: entry.status === "ready", edited: true, textEdited: false
       });
     } catch {
       select.value = row.profileKey;
@@ -172,6 +203,12 @@ function Overlay(props: OverlayProps) {
   function guidance() {
     if (invalid) return "Correct or uncheck the flagged values before filling.";
     if (corrections.length) return "Changes apply once. Save matches to reuse the field choices.";
+    if (refreshed && !visibleRows.some((row) => row.result)) {
+      const count = newFields === 1 ? "1 new field" : `${newFields || "No"} new fields`;
+      if (selected.length) return `${count} on this step. Review the checked fields before filling.`;
+      if (visibleRows.some((row) => row.status === "ready")) return `${count} on this step. Check a field to fill it.`;
+      return `${count} on this step. No automatic matches to fill.`;
+    }
     if (selected.length) return "Only checked fields will be filled. You decide when to submit.";
     if (issues.length) return "Choose a profile field to preview a match, or complete the form yourself.";
     if (visibleRows.every((row) => row.status === "skipped-prefilled" || row.result === "ok")) {
@@ -200,7 +237,7 @@ function Overlay(props: OverlayProps) {
           <p>{forms.length === 1 ? forms[0]?.label : "Review your matches"}</p>
         </div>
         <button class="fp-icon" type="button" onClick={props.onCancel} aria-label="Close preview">×</button>
-        {issues.length > 0 && (visibleRows.length > 5 || invalid || issues.some((row) => row.result)) && (
+        {!review && issues.length > 0 && (visibleRows.length > 5 || invalid || issues.some((row) => row.result)) && (
           <button class="fp-review" type="button" disabled={busy} onClick={nextIssue}>
             Next issue ({issues.length})
           </button>
@@ -213,7 +250,7 @@ function Overlay(props: OverlayProps) {
             : <>Embedded form on <bdi dir="ltr">{embeddedOrigin}</bdi></>}
         </p>
       )}
-      <div class="fp-rows" ref={list}>
+      {!review && <div class="fp-rows" ref={list}>
         {forms.length > 1 && (
           <label class="fp-form-select">
             Form
@@ -234,7 +271,7 @@ function Overlay(props: OverlayProps) {
           const label = row.label || `Field ${index + 1}`;
           const locked = row.status.startsWith("skipped-") || row.status === "blocked";
           const disabled = busy || row.result === "ok";
-          const status = statusLabel(row);
+          const status = row.newOnStep && !row.result ? `New · ${statusLabel(row)}` : statusLabel(row);
           const error = editError(row);
           const description = error || row.warning ? `status-${index} warning-${index}` : `status-${index}`;
           const ValueEditor = row.controlKind === "textarea" || row.controlKind === "contenteditable"
@@ -273,7 +310,7 @@ function Overlay(props: OverlayProps) {
                 value={row.value}
                 disabled={disabled}
                 readOnly={Boolean(row.selectedOptionValue)}
-                onInput={(event) => updateRow(row.fieldId, { value: event.currentTarget.value })}
+                onInput={(event) => updateRow(row.fieldId, { value: event.currentTarget.value, textEdited: true })}
               />}
               {(error || row.warning) && <p class="fp-warning" id={`warning-${index}`}>
                 {error ?? warningText(row.warning)}
@@ -298,19 +335,31 @@ function Overlay(props: OverlayProps) {
             </article>
           );
         })}
-      </div>
+      </div>}
       <p ref={summary} tabIndex={-1} role="status" aria-live="polite" class={notice?.error || invalid ? "fp-message fp-error" : "fp-message"}>
         {notice?.message ?? guidance()}
       </p>
       <footer class="fp-actions">
-        <button type="button" onClick={props.onCancel}>Close</button>
-        {corrections.length > 0 && (
+        {review === "confirm"
+          ? <button type="button" onClick={() => {
+              setNotice(undefined);
+              setReview(undefined);
+              summary.current?.focus({ preventScroll: true });
+            }}>Go back</button>
+          : <button type="button" onClick={props.onCancel}>Close</button>}
+        {!review && corrections.length > 0 && (
           <button type="button" onClick={save} disabled={busy}>Save matches</button>
         )}
-        <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}
+        {canReview && review !== "reading" && (
+          <button class={review || !selected.length ? "fp-primary" : undefined}
+            type="button" onClick={reviewStep} disabled={busy}>
+            {review === "confirm" ? "Discard and review" : review === "retry" ? "Try again" : "Review this step"}
+          </button>
+        )}
+        {!review && (!canReview || selected.length > 0) && <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}
           aria-describedby={embeddedOrigin ? "fp-origin" : undefined}>
           Fill ({selected.length})
-        </button>
+        </button>}
       </footer>
     </section>
   );

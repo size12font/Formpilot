@@ -324,11 +324,16 @@ function formOwner(element: Element): Element | null {
     element.closest("section,main,article");
 }
 
+// The same ID or position can be reused by a different form between steps.
+// This token only identifies a live owner within its Chrome document.
+const ownerIds = new WeakMap<Element, number>();
+let nextOwnerId = 0;
+
 function formRef(element: Element): FormRef {
   const root = domRootFor(element);
   const scope = domRootScope(root);
   const owner = formOwner(element);
-  if (!owner) return { key: `${scope}document`, kind: "document", label: document.title || "Page" };
+  if (!owner) return { key: `${scope}document`, kind: "document", instance: 0, label: document.title || "Page" };
   if (owner.matches("form")) return ownerRef(owner, "form", root.querySelectorAll("form"), scope);
   if (owner.matches("[role='form']")) return ownerRef(owner, "role-form", root.querySelectorAll("[role='form']"), scope);
   if (owner.matches("fieldset")) return ownerRef(owner, "fieldset", root.querySelectorAll("fieldset"), scope);
@@ -348,6 +353,7 @@ function ownerRef(
   const nameOf = (node: Element) => node.getAttribute("id") || node.getAttribute("name");
   const name = nameOf(owner);
   const duplicate = name && siblings.some((other) => other !== owner && nameOf(other) === name);
+  if (!ownerIds.has(owner)) ownerIds.set(owner, ++nextOwnerId);
   const label =
     owner.getAttribute("aria-label") ||
     (owner.getAttribute("aria-labelledby")
@@ -356,6 +362,7 @@ function ownerRef(
     elementText(owner.querySelector("legend,h1,h2,h3"));
   return {
     key: `${scope}${kind}:${name && !duplicate && !/^\d+$/.test(name) ? name : Math.max(index, 0)}`,
+    instance: ownerIds.get(owner),
     kind,
     ...(label ? { label } : {})
   };

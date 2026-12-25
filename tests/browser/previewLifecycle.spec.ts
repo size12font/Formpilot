@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, fill, focusButton, requestCount } from "./fixtures";
+import { test, expect, expectPreviewText, fill, focusButton, requestCount } from "./fixtures";
 
 const base = "http://127.0.0.1:8765/fixtures/";
 const overlay = "[data-formpilot-overlay='true']";
@@ -14,7 +14,7 @@ async function preview(page: Page, extensionId: string, tabId: number) {
   return popup;
 }
 
-test("refreshing a wizard step replaces the preview and Escape clears the request", async ({ openTarget, extensionId }) => {
+test("reviews the next wizard step from the preview and Escape clears the request", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "wizard/linear.html");
   const popup = await preview(page, extensionId, tabId);
   const firstId = await popup.locator("main").getAttribute("data-request-id");
@@ -22,9 +22,13 @@ test("refreshing a wizard step replaces the preview and Escape clears the reques
   await expect(page.locator("[name=given]")).toHaveValue("Avery");
   await expect(page.locator("[name=email]")).toHaveValue("");
   await page.getByRole("button", { name: "Next" }).click();
-  await popup.getByRole("button", { name: "Refresh preview" }).click();
-  await expect(popup.locator("main")).toHaveAttribute("data-request-id", /.+/);
-  await expect(popup.locator("main")).not.toHaveAttribute("data-request-id", firstId!);
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "1 new field on this step.");
+  await expect(page.locator("[name=email]")).toHaveValue("");
+  await expect.poll(() => popup.evaluate(async (id) =>
+    (await chrome.storage.session.getKeys()).includes("activeRequest:" + id), firstId
+  )).toBe(false);
   await expect.poll(() => requestCount(popup)).toBe(1);
   await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.locator("[name=email]")).toHaveValue("avery.example@example.com");
@@ -33,6 +37,87 @@ test("refreshing a wizard step replaces the preview and Escape clears the reques
   await expect(page.locator(overlay)).toHaveCount(0);
   await expect.poll(() => requestCount(popup)).toBe(0);
   expect(page.url()).toBe(base + "wizard/linear.html");
+});
+
+test("shows newly revealed fields without rechecking a skipped one or overwriting an edit", async ({
+  openTarget, extensionId
+}) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form>
+      <label>Email <input type="email" name="email"></label>
+      <label>Country <select autocomplete="country">
+        <option value="">Choose</option><option value="US">United States</option>
+      </select></label>
+      <section hidden><label>Province <input name="region"></label></section>
+    </form>`;
+    document.querySelector("select")!.onchange = () => { document.querySelector("section")!.hidden = false; };
+  });
+  await preview(page, extensionId, tabId);
+  await focusButton(page, "Close preview");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space"); // Leave email unchecked.
+  await fill(page, 1, "Filled and verified 1 field.");
+  const region = page.locator("[name=region]");
+  await expect(region).toBeVisible();
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "1 new field on this step.");
+  await expectPreviewText(page, "New · Ready");
+  await expectPreviewText(page, "Already filled");
+  await expect(region).toHaveValue("");
+  await region.fill("My edit");
+  await fill(page, 1, "Verified 0 of 1.");
+  await expect(region).toHaveValue("My edit");
+  await expect(page.locator("[name=email]")).toHaveValue("");
+  await expect(page.locator("select")).toHaveValue("US");
+});
+
+test("a step review never silently switches forms and can recover if the original returns", async ({
+  openTarget, extensionId
+}) => {
+  const { page, tabId } = await openTarget(base + "wizard/linear.html");
+  await preview(page, extensionId, tabId);
+  await fill(page, 1, "Filled and verified 1 field.");
+  await page.evaluate(() => {
+    document.querySelector("form")!.hidden = true;
+    document.body.insertAdjacentHTML("beforeend", '<form id="other"><label>Email<input type="email"></label></form>');
+  });
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "This form is no longer visible.");
+  await page.locator("form").first().evaluate((form) => form.removeAttribute("hidden"));
+  await page.getByRole("button", { name: "Next" }).click();
+  await focusButton(page, "Try again");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "1 new field on this step.");
+  await fill(page, 1, "Filled and verified 1 field.");
+  await expect(page.locator("[name=email]")).toHaveValue("avery.example@example.com");
+  await expect(page.locator("#other input")).toHaveValue("");
+});
+
+test("closing during a step review prevents a late response from reopening the panel", async ({
+  openTarget, extensionId
+}) => {
+  const { page, tabId } = await openTarget(base + "wizard/linear.html");
+  const popup = await preview(page, extensionId, tabId);
+  await fill(page, 1, "Filled and verified 1 field.");
+  await page.locator("form").evaluate((form) => form.setAttribute("hidden", ""));
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "Checking this form for new fields");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(overlay)).toHaveCount(0);
+  await expect.poll(() => requestCount(popup)).toBe(0);
+  // Make the form available for the in-flight scan's next empty-page retry.
+  await page.locator("form").evaluate((form) => form.removeAttribute("hidden"));
+  await page.getByRole("button", { name: "Next" }).click();
+  // Watch the whole two-second retry window, including transient reopenings.
+  await expect(page.locator(overlay).waitFor({ state: "attached", timeout: 2_500 }))
+    .rejects.toMatchObject({ name: "TimeoutError" });
+  expect(await requestCount(popup)).toBe(0);
+  await expect(page.locator("[name=email]")).toHaveValue("");
 });
 
 test("rechecks changed and user-filled controls before writing and reports partial success", async ({ openTarget, extensionId }) => {
@@ -224,6 +309,11 @@ test("uses a different profile field once unless Save matches is chosen", async 
   await expect(page.locator("#name")).toHaveValue("Example");
   const cache = () => popup.evaluate(async () => (await chrome.storage.local.get("cache:v2"))["cache:v2"] ?? []);
   expect(await cache()).toEqual([]);
+  await focusButton(page, "Review this step");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "A new preview drops unsaved choices and edits.");
+  await focusButton(page, "Go back");
+  await page.keyboard.press("Enter");
   await focusButton(page, "Save matches");
   await page.keyboard.press("Enter");
   await expect.poll(cache).toMatchObject([{ mappings: [{ profileKey: "identity.familyName", source: "manual" }] }]);

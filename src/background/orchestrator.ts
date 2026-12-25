@@ -7,6 +7,7 @@ import {
   type FrameExtraction
 } from "./frameCoordinator";
 import { createFillPlan, recomputePlanEntry } from "./mappingEngine";
+import { planForStep, type StepReview } from "./stepReview";
 import {
   discardLegacyCache,
   saveMappings,
@@ -52,7 +53,7 @@ async function dismissRequests(tabId?: number): Promise<void> {
 }
 
 async function dismissFrames(request: ActiveFillRequest): Promise<void> {
-  const documents = new Set([request.topDocumentId]);
+  const documents = new Set([request.topDocumentId, ...Object.keys(request.languages ?? {})]);
   for (const field of request.fields) {
     if (field.ref) documents.add(field.ref.documentId);
   }
@@ -63,13 +64,13 @@ async function dismissFrames(request: ActiveFillRequest): Promise<void> {
 
 async function aggregatePlan(
   extractions: FrameExtraction[],
-  tab: chrome.tabs.Tab,
+  captureTab: chrome.tabs.Tab | undefined,
   profile: NonNullable<Awaited<ReturnType<typeof getProfile>>>,
   preferredFrameId?: number
 ): Promise<FillPlan> {
   const canCapture = extractions.length === 1 && extractions[0]?.layout?.hasChildren === false &&
     extractions[0]?.fields.every((field) => safetyDecision(field).action === "allow");
-  const screenshot = canCapture ? await captureViewport(tab) : undefined;
+  const screenshot = canCapture && captureTab ? await captureViewport(captureTab) : undefined;
   const topOrigin = extractions.find(({ frame }) => frame.isTop)?.frame.origin ?? "null";
   const plans = await Promise.all(
     extractions.map((extraction) =>
@@ -115,15 +116,17 @@ async function aggregatePlan(
 
 async function handleFillRequest(
   tab?: chrome.tabs.Tab,
-  preferredFrameId?: number
+  preferredFrameId?: number,
+  review?: StepReview
 ): Promise<RequestFillResponse> {
   const targetTab = tab?.id === undefined ? await activeTab() : tab;
   if (!targetTab?.id) return unavailable("No active tab.");
   const tabId = targetTab.id;
+  if (review && pending.has(tabId)) return unavailable("A new preview is already opening.");
   const id = crypto.randomUUID();
   pending.set(tabId, id);
   try {
-    await dismissRequests(tabId);
+    if (!review) await dismissRequests(tabId);
     const profile = await getProfile();
     if (!profile || !flattenProfile(profile).length) {
       return unavailable("Open Settings to add or unlock your profile.", "no-profile");
@@ -133,17 +136,34 @@ async function handleFillRequest(
     if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
     const top = extractions.find((extraction) => extraction.frame.isTop);
     if (!top) return unavailable("Open a web page with a form and try again.");
+    if (review && top.frame.documentId !== review.previous.topDocumentId) {
+      return unavailable("The page changed. Open a new preview.");
+    }
     if (preferredFrameId !== undefined && !extractions.some((extraction) =>
       extraction.frame.frameId === preferredFrameId && extraction.fields.length
     )) {
       return unavailable("No fields found here. Open the form and try again.", "no-fillable-fields", extractions);
     }
-    const fields = extractions.flatMap((extraction) => extraction.fields);
+    const fields = extractions.flatMap((extraction) => extraction.fields)
+      .filter((field) => !review || field.formKey === review.formKey);
     if (!fields.length) {
-      return unavailable("No fields found. Open the form or its next step and try again.", "no-fillable-fields", extractions);
+      return unavailable(review
+        ? "This form is no longer visible. Try again or open a new preview for a different form."
+        : "No fields found. Open the form or its next step and try again.", "no-fillable-fields", extractions);
     }
 
-    const plan = await aggregatePlan(extractions, targetTab, profile, preferredFrameId);
+    // A rescan leaves the old panel open until the new one is ready. Never
+    // capture that panel, or map unrelated documents just to refresh one form.
+    const sources = review ? extractions.flatMap((source) => {
+      if (source.frame.documentId === fields[0]?.ref?.documentId) return [source];
+      return source.frame.isTop ? [{ ...source, fields: [] }] : [];
+    }) : extractions;
+    const fresh = await aggregatePlan(sources, review ? undefined : targetTab, profile, preferredFrameId);
+    const plan = review ? planForStep(review, fields, fresh) : fresh;
+    if (!plan) return unavailable("This form was replaced. Open a new preview.");
+    if (review && !await getActiveRequest(review.previous.requestId)) {
+      return unavailable("This preview has closed. Open a new preview.");
+    }
     if (pending.get(tabId) !== id) return unavailable("The page or profile changed. Preview again.");
     const request = createRequestRecord({
       requestId: id, tabId, topDocumentId: top.frame.documentId, fields, plan,
@@ -155,6 +175,7 @@ async function handleFillRequest(
       const response = await sendToDocument<{ ok: boolean }>(tabId, top.frame.documentId, {
         kind: "SHOW_PREVIEW",
         requestId: id,
+        ...(review && { replaces: review.previous.requestId }),
         expiresAt: request.expiresAt,
         plan,
         profileFields: flattenProfile(profile).map(({ key, label }) => ({ key, label }))
@@ -351,6 +372,9 @@ async function handlePreviewMessage(
     return null;
   }
   switch (message.kind) {
+    case "REVIEW_STEP":
+      if (popup || !sender.tab || !request.plan.forms?.some((form) => form.key === message.formKey)) return null;
+      return handleFillRequest(sender.tab, undefined, { previous: request, formKey: message.formKey });
     case "EXECUTE_REQUEST":
       return executeRequest(request, message.selections);
     case "SAVE_MAPPING":
@@ -431,7 +455,8 @@ export function setupBackground(): void {
       ).catch(() => unavailable("Could not read this page. Reload it and try again.")).then(sendResponse);
       return true;
     }
-    if (message.kind === "CHECK_FRAME" || message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
+    if (message.kind === "REVIEW_STEP" || message.kind === "CHECK_FRAME" ||
+        message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
         message.kind === "RECOMPUTE_ENTRY" || message.kind === "HIGHLIGHT_REQUEST" ||
         message.kind === "CANCEL_REQUEST") {
       void handlePreviewMessage(message, sender).catch(() => null).then(sendResponse);

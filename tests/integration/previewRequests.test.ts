@@ -59,7 +59,8 @@ describe("preview lifetime", () => {
 
   it("closes only the matching overlay and retires each request once", () => {
     const handlers = {
-      plan, profileFields: [], onFill: vi.fn(), onSave: vi.fn(), onCorrect: vi.fn(), onHighlight: vi.fn()
+      plan, profileFields: [], onFill: vi.fn(), onSave: vi.fn(), onCorrect: vi.fn(), onHighlight: vi.fn(),
+      onReviewStep: vi.fn()
     };
     showPreviewOverlay("old", Date.now() + 100, handlers);
     showPreviewOverlay("new", Date.now() + 200, handlers);

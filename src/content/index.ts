@@ -2,7 +2,7 @@ import { fillEntries } from "./actuator";
 import { clearExtractedFields, extractFields } from "./extractor";
 import { frameLayout } from "./frameLayout";
 import { highlightField } from "./highlight";
-import { dismissPreview, showPreviewOverlay } from "./overlay";
+import { dismissPreview, isPreviewOpen, showPreviewOverlay } from "./overlay";
 import { verifyEntriesLifecycle } from "./verifier";
 import { parseMessage, type Msg } from "../shared/messages";
 import type {
@@ -47,6 +47,7 @@ function showRemotePreview({ requestId, plan, profileFields, expiresAt }: Extrac
   showPreviewOverlay(requestId, expiresAt, {
     plan,
     profileFields,
+    onReviewStep: (formKey) => chrome.runtime.sendMessage({ kind: "REVIEW_STEP", requestId, formKey }),
     onFill: async (entries) =>
       chrome.runtime.sendMessage({
         kind: "EXECUTE_REQUEST",
@@ -120,6 +121,7 @@ export function setupContentScript(): void {
 
     if (message.kind === "SHOW_PREVIEW") {
       if (window.top !== window || message.requestId !== extractedFor) return false;
+      if (message.replaces && !isPreviewOpen(message.replaces)) return false;
       showRemotePreview(message);
       sendResponse({ ok: true });
       return false;

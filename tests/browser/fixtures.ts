@@ -70,13 +70,20 @@ export async function focusButton(page: Page, name: string) {
 export async function fill(page: Page, count: number, outcome: string) {
   await focusButton(page, `Fill (${count})`);
   await page.keyboard.press("Enter");
+  await expectPreviewText(page, outcome);
+}
+
+export async function expectPreviewText(page: Page, outcome: string) {
   const cdp = await page.context().newCDPSession(page);
-  await expect.poll(async () => {
-    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
-    return nodes.filter((node) => node.role?.value === "StaticText")
-      .map((node) => node.name?.value).join(" ");
-  }, { timeout: 25_000 }).toContain(outcome);
-  await cdp.detach();
+  try {
+    await expect.poll(async () => {
+      const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+      return nodes.filter((node) => node.role?.value === "StaticText")
+        .map((node) => node.name?.value).join(" ");
+    }, { timeout: 25_000 }).toContain(outcome);
+  } finally {
+    await cdp.detach();
+  }
 }
 
 export async function requestCount(popup: Page) {

@@ -2,6 +2,10 @@ import { closeOverlay, mountOverlay, type OverlayProps } from "./Overlay";
 
 let activeRequestId: string | undefined;
 
+export function isPreviewOpen(requestId: string): boolean {
+  return requestId === activeRequestId;
+}
+
 export function dismissPreview(requestId: string): void {
   if (requestId === activeRequestId) closeOverlay();
 }

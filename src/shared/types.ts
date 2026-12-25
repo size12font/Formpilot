@@ -66,6 +66,7 @@ export interface FrameRef {
 
 export interface FormRef {
   key: string;
+  instance?: number | undefined;
   kind: "form" | "role-form" | "fieldset" | "section" | "document";
   label?: string | undefined;
 }
@@ -188,6 +189,7 @@ export type EntryStatus =
 
 export interface FillPlanEntry {
   fieldId: string;
+  newOnStep?: boolean | undefined;
   signature?: string | undefined;
   ref?: FieldRef | undefined;
   formKey?: string | undefined;

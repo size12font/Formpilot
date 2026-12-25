@@ -11,6 +11,7 @@ const FrameRefSchema = z.object({
 });
 const FormRefSchema = z.object({
   key: z.string(),
+  instance: z.number().int().nonnegative().optional(),
   kind: z.enum(["form", "role-form", "fieldset", "section", "document"]),
   label: z.string().optional()
 });
@@ -106,6 +107,7 @@ export const FrameExtractionSchema = z.object({
 const TransformSchema = z.enum(TRANSFORMS);
 const FillPlanEntrySchema = z.object({
   fieldId: z.string(),
+  newOnStep: z.boolean().optional(),
   signature: z.string().optional(),
   ref: FieldRefSchema.optional(),
   formKey: z.string().optional(),
@@ -157,9 +159,11 @@ export const MessageSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("FRAME_READY") }),
   z.object({ kind: z.literal("EXTRACT_FRAME"), requestId: z.string(), frame: FrameRefSchema }),
   z.object({ kind: z.literal("REQUEST_FILL"), tabId: z.number().optional() }),
+  z.object({ kind: z.literal("REVIEW_STEP"), requestId: z.string(), formKey: z.string() }),
   z.object({
     kind: z.literal("SHOW_PREVIEW"),
     requestId: z.string(),
+    replaces: z.string().optional(),
     expiresAt: z.number(),
     plan: FillPlanSchema,
     profileFields: z.array(z.object({ key: z.string(), label: z.string() }))
