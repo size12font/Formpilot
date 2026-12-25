@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFillPlan, recomputePlanEntry } from "@/background/mappingEngine";
+import { extractFields } from "@/content/extractor";
 import { QA_PROFILE } from "@/shared/qaProfile";
 import type { FieldDescriptor } from "@/shared/types";
 
@@ -104,6 +105,19 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.status)).toEqual(Array(5).fill("low-confidence"));
   });
 
+  it("allows name hints to refine a generic name but rejects unrelated tokens and field types", async () => {
+    const result = await entries([
+      { label: "Name", autocomplete: "given-name" },
+      { label: "Name", autocomplete: "family-name" },
+      { label: "Name", autocomplete: "email" },
+      { label: "Name *", autocomplete: "bday" },
+      { label: "Email", type: "tel" },
+      { label: "First name", type: "url" },
+      { label: "Company", type: "date" }
+    ]);
+    expect(result.map((row) => row.value)).toEqual(["Avery", "Example", "", "", "", "", ""]);
+  });
+
   it("keeps ambiguous document questions and section headings from exposing IDs", async () => {
     const result = await entries([
       { label: "Do you have a passport?" },
@@ -117,6 +131,34 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.value)).toEqual([
       "", "", "", "", "United States", "TEST-PASSPORT-001", "TEST-TAX-ID-001"
     ]);
+  });
+
+  it("requires a direct document request from each label attached to the field", async () => {
+    const result = await entries([
+      { label: "Do you have a passport number?" },
+      { label: "Tax ID of spouse" },
+      { label: "Comments", placeholder: "Tax ID" },
+      { label: "Comments / Passport number" },
+      { label: "Enter your passport number (required)" },
+      { label: "Tax ID / Tax number" }
+    ]);
+    expect(result.map((row) => row.value)).toEqual([
+      "", "", "", "", "TEST-PASSPORT-001", "TEST-TAX-ID-001"
+    ]);
+  });
+
+  it("does not propose the same passport number in an adjacent unlabelled box", async () => {
+    vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 20));
+    try {
+      document.body.innerHTML = '<label>Passport number<input></label><input>';
+      const fields = extractFields();
+      expect(fields[1]).toMatchObject({ label: "Passport number", inferredLabel: true });
+      expect((await entries(fields)).map((row) => row.value)).toEqual(["TEST-PASSPORT-001", ""]);
+    } finally {
+      document.body.replaceChildren();
+      vi.restoreAllMocks();
+    }
   });
 
   it("ignores prototype names in malformed autocomplete attributes", async () => {

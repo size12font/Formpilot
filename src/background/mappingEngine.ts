@@ -277,6 +277,12 @@ function conflictingMatches(left: MappingCandidate, right: MappingCandidate): bo
     (left.transform === "name:full") !== (right.transform === "name:full");
 }
 
+function directDocumentLabel(text: string): boolean {
+  const label = text.replace(/^(?:(?:please )?enter )?(?:your )?/, "")
+    .replace(/(?:\s*\((?:required|optional)\))?[ *:.]*$/, "");
+  return /^(passport (?:number|no|issuing country|country of issue)|tax (?:id|number)|tin)$/.test(label);
+}
+
 function candidateForField(
   field: FieldDescriptor,
   keys: Map<string, string>,
@@ -293,12 +299,15 @@ function candidateForField(
   // Native and accessible labels can disagree. Check each source before
   // letting a high-confidence model answer or autocomplete choose a value.
   const label = normalizedText(field.label);
-  const hints = [...label.split(/\s+\/\s+/), normalizedText(field.placeholder)]
+  const labels = label.split(/\s+\/\s+/);
+  const hints = [...labels, normalizedText(field.placeholder)]
     .map((hint) => candidateFromText(field, hint))
     .filter((hint): hint is MappingCandidate => hint !== null);
   const visible = hints[0];
   if (visible && hints.some((hint) => conflictingMatches(visible, hint))) return skip;
-  if (autocomplete && visible && !/^name[ *:]*$/.test(label) && conflictingMatches(visible, autocomplete)) {
+  const genericName = /^name[ *:]*$/.test(label) &&
+    ["given-name", "additional-name", "family-name", "organization"].includes(token);
+  if (autocomplete && visible && !genericName && conflictingMatches(visible, autocomplete)) {
     return skip;
   }
   if (/\b(country of birth|birth country)\b/.test(label)) return skip;
@@ -315,8 +324,13 @@ function candidateForField(
   if (!match || !profileKey) return skip;
   if (suggestion && suggestion.profileKey !== profileKey) return skip;
   if (field.type === "email" && !profileKey.startsWith("contact.emails[")) return skip;
-  // A section heading or a generic model guess is not a request for an ID.
-  if (profileKey.startsWith("documents.") && !visible) return skip;
+  if (field.type === "tel" && !profileKey.startsWith("contact.phones[")) return skip;
+  if (field.type === "url" && profileKey !== "work.website") return skip;
+  if (field.type === "date" && profileKey !== "identity.dateOfBirth") return skip;
+  // An adjacent label or a question about a document is not a request for
+  // its number. Require every associated label to request the same ID.
+  if (profileKey.startsWith("documents.") &&
+      (!visible || field.inferredLabel || !labels.every(directDocumentLabel))) return skip;
   return { ...match, profileKey };
 }
 
