@@ -85,7 +85,8 @@ export function setupContentScript(): void {
   if (state[SETUP_KEY]) return;
   state[SETUP_KEY] = true;
 
-  document.documentElement.dataset.formpilotReady = "true";
+  // Only the public QA harness needs a page-visible readiness marker.
+  if (__FORMPILOT_QA_PROFILE__) document.documentElement.dataset.formpilotReady = "true";
 
   let extractedFor: string | undefined;
   const invalidate = () => {

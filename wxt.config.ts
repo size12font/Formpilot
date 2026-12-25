@@ -8,9 +8,10 @@ const qaProfileEnabled = process.env.FORMPILOT_QA_PROFILE === "1";
 
 export default defineConfig({
   srcDir: ".",
-  outDir: "dist",
+  // A fixture run must never replace an unpacked extension in personal use.
+  outDir: qaProfileEnabled ? ".output/qa" : "dist",
   manifest: {
-    name: "FormPilot",
+    name: qaProfileEnabled ? "FormPilot (QA)" : "FormPilot",
     description: "Preview-first local form filler powered by Chrome built-in AI.",
     minimum_chrome_version: "138",
     permissions: ["storage", "activeTab", "scripting", "contextMenus"],

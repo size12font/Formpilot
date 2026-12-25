@@ -51,7 +51,8 @@ Open `chrome://extensions` and follow these steps.
 
 1. Open a page containing a form.
 2. Open FormPilot and choose **Preview this form**, or press `Command-Shift-Y` on macOS or `Ctrl-Shift-Y` elsewhere.
-3. If the page contains several forms, check the form and any embedded site's origin in the picker.
+3. If the page contains several forms, choose the one you want.
+   For embedded forms, check the site shown above the fields before filling.
 4. Uncheck fields to skip them or edit a proposed text value for this fill only.
    Use **Next issue** when available to jump to a field that needs attention.
    A different dropdown choice applies once unless you choose **Save matches**.
@@ -73,6 +74,10 @@ Open `chrome://extensions` and follow these steps.
 The editor starts with name and contact details.
 Expand the optional sections to add personal details, addresses, documents, work or custom fields.
 When importing JSON, review any additional contacts and addresses before saving.
+Saving an import replaces your profile and clears saved matches.
+Automatic suggestions use the primary email, phone and address in each group, or the first entry if none is marked primary.
+If several entries in a group are marked primary, choose the record yourself.
+The preview numbers repeated choices to match the editor.
 The screenshot uses the repository’s synthetic QA profile.
 
 ## Privacy and safety
@@ -90,6 +95,7 @@ Preview records include proposed values in extension session storage and expire 
 Closing the preview or locking the profile retires the request.
 FormPilot can remember verified suggestions and matches you save explicitly.
 It stores hashed field identifiers and profile keys locally, without saving the filled values in that cache.
+For embedded forms, saved matches apply only on the same host site.
 Deleting the profile also clears its settings and saved matches.
 
 The extension requests broad host access so its content scripts can run in web pages and embedded forms.
@@ -127,11 +133,13 @@ flowchart LR
 pnpm verify
 pnpm test:browser:fixtures
 pnpm test:browser:production
+pnpm test:browser:site
 ```
 
-The fixture command builds with a synthetic profile.
+The fixture command builds **FormPilot (QA)** with a synthetic profile in `.output/qa/chrome-mv3`.
+It leaves the personal build in `dist/chrome-mv3` alone.
 The production check rebuilds without that fallback and tests setup, one-time edits, imports and deletion in fresh Chromium profiles.
-Run the production check or `pnpm build` before loading the extension for personal use.
+The website check builds the standalone demo and tests the keyboard path to its installation guide.
 
 The [July 2026 report](qa-results/2026-07-10/in-the-wild-report.md) and [remediation summary](qa-results/2026-07-10/remediation-summary.md) describe an earlier build.
 The historical pass count measured attempts and cannot establish how many values stayed on the page.
@@ -148,7 +156,7 @@ node scripts/serve-fixtures.mjs --host=127.0.0.1 --port=8765
 ```
 
 In another terminal, run `node scripts/capture-readme-screenshots.mjs`.
-Stop the server and run `pnpm build` to restore the production build.
+Stop the server when the screenshots are ready.
 
 ## Contributing
 

@@ -3,12 +3,14 @@ import { resolve } from "node:path";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 
 export const test = base.extend<{
+  build: "qa" | "production";
   context: BrowserContext;
   extensionId: string;
   openTarget: (path: string) => Promise<{ page: Page; tabId: number }>;
 }>({
-  context: async ({}, use) => {
-    const extensionPath = resolve("dist/chrome-mv3");
+  build: "qa",
+  context: async ({ build }, use) => {
+    const extensionPath = resolve(build === "qa" ? ".output/qa" : "dist", "chrome-mv3");
     await mkdir("test-results", { recursive: true });
     const userDataDir = await mkdtemp(resolve("test-results", "formpilot-qa-"));
     const context = await chromium.launchPersistentContext(userDataDir, {

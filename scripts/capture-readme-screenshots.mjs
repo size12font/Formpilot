@@ -4,7 +4,7 @@ import { chromium } from "@playwright/test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
-const extensionPath = resolve("dist/chrome-mv3");
+const extensionPath = resolve(".output/qa/chrome-mv3");
 const outputPath = resolve("docs/images");
 await mkdir("test-results", { recursive: true });
 const userDataDir = await mkdtemp(resolve("test-results", "formpilot-readme-"));

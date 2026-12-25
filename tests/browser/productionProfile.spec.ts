@@ -1,5 +1,7 @@
 import { expect, fill, focusButton, requestCount, test } from "./fixtures";
 
+test.use({ build: "production" });
+
 test("a stale editor cannot turn off encryption after a passphrase change", async ({ context, extensionId }) => {
   const editor = await context.newPage();
   const url = `chrome-extension://${extensionId}/options.html`;
@@ -74,6 +76,8 @@ test("a clean install can save one field, edit a preview once, and delete its lo
   await expect(popup.locator("main")).toHaveAttribute("data-profile-fields", "1");
   await popup.getByRole("button", { name: "Preview this form" }).click();
   await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await expect(page.locator("[data-formpilot-overlay]")).toHaveCount(1);
+  await expect(page.locator("html")).not.toHaveAttribute("data-formpilot-ready");
   await expect(page.locator("#first")).toHaveValue("");
   await focusButton(page, "Close preview");
   await page.keyboard.press("Tab"); // Include first name
