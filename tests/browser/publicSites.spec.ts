@@ -151,7 +151,7 @@ test("sealed public-site matrix: no submit, no unsafe write, full diagnostics", 
       const profileFields = Number(await popup.locator("main").getAttribute("data-profile-fields"));
       if (!Number.isFinite(profileFields) || profileFields <= 0) throw new Error("no-profile");
 
-      const fillButton = popup.getByRole("button", { name: "Fill this form" });
+      const fillButton = popup.getByRole("button", { name: "Preview this form" });
       await expect(fillButton).toBeEnabled({ timeout: 5_000 });
       await fillButton.click();
       await popup.waitForFunction(

@@ -4,7 +4,7 @@ test("scopes complex stack forms and keeps protected controls manual", async ({ 
   const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/stacks/complex.html");
   const popup = await page.context().newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Preview this form" }).click();
   await expect(popup.locator("p")).toHaveText("Preview ready.");
   const request = await popup.evaluate(async () => {
     const all = await chrome.storage.session.get(null);
@@ -39,7 +39,7 @@ test("fills a floating dialog mounted in a closed shadow root", async ({
   );
   const popup = await page.context().newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Preview this form" }).click();
   await expect(popup.locator("p")).toHaveText("Preview ready.");
 
   const request = await popup.evaluate(async () => {

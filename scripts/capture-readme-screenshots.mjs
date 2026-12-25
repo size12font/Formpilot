@@ -36,7 +36,7 @@ try {
 
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Preview this form" }).click();
   await popup.locator("p").filter({ hasText: "Preview ready." }).waitFor();
   await popup.close();
   await demo.locator("[data-formpilot-overlay='true']").waitFor({ state: "attached" });

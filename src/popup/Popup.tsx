@@ -1,71 +1,103 @@
 import { useEffect, useState } from "preact/hooks";
 import { flattenProfile } from "../shared/profile";
-import { getProfile } from "../shared/storage";
+import { loadProfile } from "../shared/storage";
 import type { RequestFillResponse } from "../shared/types";
 
+const steps = {
+  loading: ["Checking your profile…", "Loading…"],
+  empty: ["Start with a name or email. You can add more details later.", "Create profile"],
+  locked: ["Your profile is locked. Unlock it for this Chrome session.", "Unlock profile"],
+  interrupted: ["Encryption was interrupted. Review your profile and save it again.", "Review profile"],
+  error: ["Could not read your profile. Check your settings and try again.", "Open settings"],
+  ready: ["Review the suggested values on the page before filling.", "Preview this form"]
+};
+
 export function Popup() {
+  const [step, setStep] = useState<keyof typeof steps>("loading");
   const [profileFields, setProfileFields] = useState(0);
-  const [status, setStatus] = useState("Ready");
   const [busy, setBusy] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<RequestFillResponse["diagnostics"]>();
-  const [requestId, setRequestId] = useState<string>();
+  const [response, setResponse] = useState<RequestFillResponse>();
+  const [shortcut, setShortcut] = useState("");
 
   useEffect(() => {
-    void getProfile().then((profile) => {
-      setProfileFields(profile ? flattenProfile(profile).length : 0);
-      if (!profile) setStatus("Add profile first");
-    });
+    let current = true;
+    void loadProfile().then(({ profile, locked, interrupted }) => {
+      if (!current) return;
+      const count = profile ? flattenProfile(profile).length : 0;
+      setProfileFields(count);
+      setStep(locked ? "locked" : interrupted ? "interrupted" : count ? "ready" : "empty");
+    }).catch(() => setStep("error"));
+    void chrome.commands?.getAll().then((commands) => {
+      const command = commands.find((item) => item.name === "fill-current-form");
+      if (current && command?.shortcut) setShortcut(command.shortcut);
+    }).catch(() => undefined);
+    return () => { current = false; };
   }, []);
 
-  const fill = async () => {
-    setBusy(true);
-    setStatus("Reading page");
+  const openSettings = async () => {
     try {
-      const profile = await getProfile();
-      if (!profile || flattenProfile(profile).length === 0) {
-        setStatus("Add profile first.");
-        await chrome.tabs.create({ url: chrome.runtime.getURL("/options.html") });
-        return;
-      }
-      const response = (await chrome.runtime.sendMessage({
-        kind: "REQUEST_FILL",
-        ...(new URLSearchParams(location.search).get("tab")
-          ? { tabId: Number(new URLSearchParams(location.search).get("tab")) }
-          : {})
-      })) as RequestFillResponse;
-      setStatus(response.message);
-      setDiagnostics(response.diagnostics);
-      setRequestId(response.requestId);
-      if (!response.ok && response.message === "Add profile first.") {
-        await chrome.tabs.create({ url: chrome.runtime.getURL("/options.html") });
-      }
+      await chrome.tabs.create({ url: chrome.runtime.getURL("/options.html") });
     } catch {
-      setStatus("Cannot fill this page");
+      setResponse({ ok: false, message: "Could not open Settings. Reopen FormPilot and try again." });
+    }
+  };
+
+  const preview = async () => {
+    if (step !== "ready") return openSettings();
+    setBusy(true);
+    setResponse(undefined);
+    try {
+      const tab = new URLSearchParams(location.search).get("tab");
+      const result: RequestFillResponse = await chrome.runtime.sendMessage({
+        kind: "REQUEST_FILL",
+        ...(tab ? { tabId: Number(tab) } : {})
+      });
+      if (!result?.message) throw new Error("No response");
+      setResponse(result);
+      if (result.diagnostics?.readiness === "no-profile") setStep("error");
+    } catch {
+      setResponse({ ok: false, message: "Could not open a preview. Reload the page and try again." });
     } finally {
       setBusy(false);
     }
   };
 
+  const [instruction, action] = steps[step];
+  const status = busy ? "Reading page" : response?.message ?? "Ready";
+  const hint = step === "ready"
+    ? response?.ok
+      ? response.diagnostics?.ready
+        ? "Close this popup to review the fields on the page."
+        : "No automatic matches. Choose a profile field in the preview where available."
+      : "FormPilot fills only checked fields and never submits."
+    : "Your profile stays in this browser.";
+
   return (
     <main
       data-formpilot-status={status}
       data-profile-fields={profileFields}
-      data-diagnostics={diagnostics ? JSON.stringify(diagnostics) : ""}
-      data-request-id={requestId ?? ""}
+      data-diagnostics={response?.diagnostics ? JSON.stringify(response.diagnostics) : ""}
+      data-request-id={response?.requestId ?? ""}
     >
       <header>
         <h1>FormPilot</h1>
-        <button type="button" onClick={() => chrome.runtime.openOptionsPage()}>
-          Settings
-        </button>
+        {step === "ready" && <button type="button" onClick={openSettings}>Settings</button>}
       </header>
-      <p>{status}</p>
-      <div class="meter" aria-label="Profile fields">
-        <span style={{ width: `${Math.min(100, profileFields * 8)}%` }} />
+      <div>
+        <p role="status" aria-live="polite">
+          {busy ? "Looking for fields on this page…" : response?.message ?? instruction}
+        </p>
+        <div class="hint">{hint}</div>
       </div>
-      <button class="primary" type="button" onClick={fill} disabled={busy}>
-        {busy ? "Working" : "Fill this form"}
+      <button class="primary" type="button" onClick={preview} disabled={step === "loading" || busy}>
+        {busy ? "Reading page…" : response?.ok && step === "ready" ? "Refresh preview" : action}
       </button>
+      {step === "ready" && (
+        <footer>
+          <span>{profileFields} saved {profileFields === 1 ? "field" : "fields"}</span>
+          {shortcut && <kbd title="Preview this form">{shortcut}</kbd>}
+        </footer>
+      )}
     </main>
   );
 }

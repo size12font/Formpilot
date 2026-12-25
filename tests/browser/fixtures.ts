@@ -1,7 +1,6 @@
 import { test as base, chromium, expect, type BrowserContext, type Page } from "@playwright/test";
 import { resolve } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 
 export const test = base.extend<{
   context: BrowserContext;
@@ -10,11 +9,13 @@ export const test = base.extend<{
 }>({
   context: async ({}, use) => {
     const extensionPath = resolve("dist/chrome-mv3");
-    const userDataDir = await mkdtemp(resolve(tmpdir(), "formpilot-qa-"));
+    await mkdir("test-results", { recursive: true });
+    const userDataDir = await mkdtemp(resolve("test-results", "formpilot-qa-"));
     const context = await chromium.launchPersistentContext(userDataDir, {
       channel: "chromium",
       headless: true,
       args: [
+        "--mute-audio",
         `--disable-extensions-except=${extensionPath}`,
         `--load-extension=${extensionPath}`
       ]

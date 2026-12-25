@@ -7,7 +7,7 @@ async function fillViaPopup(
 ): Promise<void> {
   const popup = await page.context().newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Preview this form" }).click();
   await expect(popup.locator("p")).toHaveText("Preview ready.");
   await popup.evaluate(async () => {
     const all = await chrome.storage.session.get(null);
@@ -92,7 +92,7 @@ test("keeps Fill action visible and clickable for long previews", async ({
 
   const popup = await page.context().newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Preview this form" }).click();
   await expect(popup.locator("p")).toHaveText("Preview ready.");
   await popup.close();
   await expect(page.locator("[data-formpilot-overlay='true']")).toHaveCount(1);
@@ -188,7 +188,7 @@ test("fills a same-origin iframe form", async ({ openTarget, extensionId }) => {
   await expect(page.frameLocator("iframe").locator("#child-email")).toHaveValue("avery.example@example.com");
 });
 
-test("opens profile settings from an empty-profile Fill button", async ({ context, extensionId }) => {
+test("opens profile settings from an empty-profile action", async ({ context, extensionId }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   await popup.evaluate(async () => {
@@ -199,10 +199,10 @@ test("opens profile settings from an empty-profile Fill button", async ({ contex
   });
   await popup.reload();
   await expect(popup.locator("main")).toHaveAttribute("data-profile-fields", "0");
-  await expect(popup.getByRole("button", { name: "Fill this form" })).toBeEnabled();
+  await expect(popup.getByRole("button", { name: "Create profile" })).toBeEnabled();
   const settingsPage = context.waitForEvent("page");
-  await popup.getByRole("button", { name: "Fill this form" }).click();
+  await popup.getByRole("button", { name: "Create profile" }).click();
   const settings = await settingsPage;
   await settings.waitForURL(`chrome-extension://${extensionId}/options.html`);
-  await expect(popup.locator("p")).toHaveText("Add profile first.");
+  await expect(popup.locator("p")).toHaveText("Start with a name or email. You can add more details later.");
 });
