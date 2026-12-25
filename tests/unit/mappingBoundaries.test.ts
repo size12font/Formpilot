@@ -225,6 +225,34 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.value)).toEqual(["15", "4", "1990", "15/04/1990"]);
   });
 
+  it("distinguishes birthplaces and unrelated questions from a request for a date", async () => {
+    const result = await entries([
+      { label: "City of birth" },
+      { label: "Birth certificate number" },
+      { label: "Comments", sectionHeading: "Date of birth" },
+      { label: "Date of birth", inferredLabel: true },
+      { label: "Reference", placeholder: "Country of birth" },
+      { label: "Date of birth", type: "date" },
+      { label: "Data de nascimento", placeholder: "DD/MM/YYYY" }
+    ]);
+    expect(result.map((row) => row.value)).toEqual(["Example City", "", "", "", "", "1990-04-15", "15/04/1990"]);
+  });
+
+  it("offers only the requested part of a birthday and declines contradictory hints", async () => {
+    const result = await entries([
+      { label: "Day of birth" },
+      { label: "Birth month", tag: "select", options: [{ value: "3", text: "April" }] },
+      { label: "Year of birth (optional)", type: "number" },
+      { label: "Birth year", autocomplete: "bday-month" },
+      { label: "Month", autocomplete: "bday-day" },
+      { label: "Date of birth", autocomplete: "bday-day" },
+      { label: "Date of birth", placeholder: "YYYY" },
+      { label: "Month" }
+    ]);
+    expect(result.map((row) => row.value)).toEqual(["15", "April", "1990", "", "", "15", "1990", ""]);
+    expect(result[1]?.selectedOptionValue).toBe("3");
+  });
+
   it("reads the full date hint before matching a month and day", async () => {
     const result = await entries([
       { autocomplete: "bday", placeholder: "YYYY-MM-DD" },

@@ -13,8 +13,8 @@ import type {
   TransformName
 } from "../shared/types";
 
-const DATE_DMY = /\b(dd[./-]?mm|tt[./-]?mm|tag|giorno|day)\b/i;
-const DATE_MDY = /\b(mm[./-]?dd|month)\b/i;
+const DATE_DMY = /\b(dd[./-]?mm|tt[./-]?mm)\b/i;
+const DATE_MDY = /\bmm[./-]?dd\b/i;
 const PHONE_NATIONAL_PART_TRANSFORMS = [
   "phone:national-part-1",
   "phone:national-part-2",
@@ -56,6 +56,16 @@ function dateTransform(field: FieldDescriptor): TransformName {
   if (DATE_DMY.test(text)) return "date:DD/MM/YYYY";
   if (DATE_MDY.test(text)) return "date:MM/DD/YYYY";
   return "date:YYYY-MM-DD";
+}
+
+function dateParts(hints: string[]): Set<TransformName> {
+  const parts = new Set<TransformName>();
+  for (const text of hints) {
+    if (/\bday\b|^dd[ *:]*$/.test(text)) parts.add("date:split-day");
+    if (/\bmonth\b|^mm[ *:]*$/.test(text)) parts.add("date:split-month");
+    if (/\byear\b|^yyyy[ *:]*$/.test(text)) parts.add("date:split-year");
+  }
+  return parts;
 }
 
 function profileIndex(profileKey: string, prefix: string): number | null {
@@ -294,7 +304,8 @@ function candidateForField(
   // letting a high-confidence model answer or autocomplete choose a value.
   const label = normalizedText(field.label);
   const labels = label.split(/\s+\/\s+/);
-  const hints = [...labels, normalizedText(field.placeholder)]
+  const visibleText = [...labels, normalizedText(field.placeholder)];
+  const hints = visibleText
     .map((hint) => candidateFromText(field, hint))
     .filter((hint): hint is MappingCandidate => hint !== null);
   const visible = hints[0];
@@ -304,7 +315,8 @@ function candidateForField(
   if (autocomplete && visible && !genericName && conflictingMatches(visible, autocomplete)) {
     return skip;
   }
-  if (/\b(country of birth|birth country)\b/.test(label)) return skip;
+  if ([...visibleText, normalizedText(field.name), normalizedText(field.domId)]
+    .some((text) => /\b(country of birth|birth country|birth certificate)\b/.test(text))) return skip;
 
   // Resolve semantics before looking for a saved value. A missing family name
   // must not fall through to a different profile field.
@@ -321,6 +333,17 @@ function candidateForField(
   if (field.type === "tel" && !profileKey.startsWith("contact.phones[")) return skip;
   if (field.type === "url" && profileKey !== "work.website") return skip;
   if (field.type === "date" && profileKey !== "identity.dateOfBirth") return skip;
+  // A neighbouring birthday or a model guess for an appointment date is
+  // insufficient evidence. Never expand a single part to a full birthday.
+  if (profileKey === "identity.dateOfBirth" || profileKey === "identity.placeOfBirth") {
+    if (!autocomplete && (field.inferredLabel || !visible)) return skip;
+    if (profileKey === "identity.dateOfBirth") {
+      const parts = dateParts([...visibleText, normalizedText(token)]);
+      const [part] = parts;
+      if (parts.size > 1 || (part && field.type === "date")) return skip;
+      if (part) return { ...match, profileKey, transform: part };
+    }
+  }
   // An adjacent label or a question about a document is not a request for
   // its number. Require every associated label to request the same ID.
   if (profileKey.startsWith("documents.") &&
@@ -370,10 +393,10 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
   } else if (has(text, /\b(middle name|additional name)\b/)) {
     key = "identity.middleName";
     confidence = 0.93;
-  } else if (has(text, /\b(place of birth|birthplace|birth city)\b/)) {
+  } else if (has(text, /\b((?:place|city|town) of birth|birthplace|birth city)\b/)) {
     key = "identity.placeOfBirth";
     confidence = 0.9;
-  } else if (has(text, /\b(birth|dob|geboren|geburtsdatum|nascita)\b/)) {
+  } else if (has(text, /\b((?:date|day|month|year) of birth|birth (?:date|month|year|day)|birthdate|birthday|dob|geboren|geburtsdatum|data di nascita|data de nascimento|fecha de nacimiento|date de naissance)\b/)) {
     key = "identity.dateOfBirth";
     transform = dateTransform(field);
     confidence = 0.9;
