@@ -1,11 +1,21 @@
+import { promptAvailability } from "./promptClient";
+
 export async function captureViewport(tab: chrome.tabs.Tab): Promise<Blob | undefined> {
-  if (tab.windowId === undefined) return undefined;
+  if (!tab.active || !tab.id || tab.windowId === undefined ||
+      await promptAvailability(true) !== "available") return undefined;
+  const samePage = async () => {
+    const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId! });
+    return active?.id === tab.id && active?.url === tab.url;
+  };
 
   try {
+    // captureVisibleTab targets the window, even if the user switched tabs.
+    if (!await samePage()) return undefined;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
       format: "jpeg",
       quality: 60
     });
+    if (!await samePage()) return undefined;
     const blob = dataUrlToBlob(dataUrl);
     return downscaleBlob(blob, 1024);
   } catch {

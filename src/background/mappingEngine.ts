@@ -570,7 +570,9 @@ async function promptCandidates(
       batches.push(...promptResult.candidates);
       visionUsed ||= promptResult.visionUsed;
     } else {
-      batches.push(...batch.map((field) => candidateForField(field, keys)));
+      // A stalled or unavailable model should cost at most one wait per form.
+      // Unmapped fields fall back to the deterministic mapper below.
+      break;
     }
   }
 

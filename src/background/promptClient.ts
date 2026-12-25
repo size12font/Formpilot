@@ -1,3 +1,5 @@
+import { safetyDecision } from "../shared/safety";
+import { TRANSFORMS } from "../shared/types";
 import type { Availability, FieldDescriptor, MappingCandidate, TransformName } from "../shared/types";
 
 interface LanguageModelLike {
@@ -15,33 +17,7 @@ const RESPONSE_SCHEMA = {
     properties: {
       fieldId: { type: "string" },
       profileKey: { type: "string" },
-      transform: {
-        enum: [
-          "none",
-          "date:DD/MM/YYYY",
-          "date:MM/DD/YYYY",
-          "date:YYYY-MM-DD",
-          "date:split-day",
-          "date:split-month",
-          "date:split-year",
-          "phone:e164",
-          "phone:national",
-          "phone:national-digits",
-          "phone:split-country-code",
-          "phone:country-code-digits",
-          "phone:national-part-1",
-          "phone:national-part-2",
-          "phone:national-part-3",
-          "phone:national-part-4",
-          "name:full",
-          "name:initials",
-          "country:iso2",
-          "country:name-in-page-lang",
-          "uppercase",
-          "select:match-option"
-        ]
-      },
-      selectedOptionValue: { type: "string" },
+      transform: { enum: TRANSFORMS },
       confidence: { type: "number" }
     },
     required: ["fieldId", "profileKey", "confidence"]
@@ -64,23 +40,49 @@ function languageModel(): LanguageModelLike | null {
   return candidate ?? null;
 }
 
+type Session = Awaited<ReturnType<NonNullable<LanguageModelLike["create"]>>>;
+
+function dispose(session: Session): void {
+  try {
+    session.destroy?.();
+  } catch {
+    // The browser may have already released the session.
+  }
+}
+
+async function withDeadline<T>(task: Promise<T>, ms: number, onLate?: (value: T) => void): Promise<T | null> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => {
+          if (onLate) void task.then(onLate, () => undefined);
+          resolve(null);
+        }, ms);
+      })
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function promptAvailability(expectImage: boolean): Promise<Availability> {
   const model = languageModel();
   if (!model?.availability) return "unavailable";
 
   try {
-    return await model.availability(
+    return await withDeadline(model.availability(
       expectImage ? { expectedInputs: [{ type: "image" }] } : undefined
-    );
+    ), 900) ?? "unavailable";
   } catch {
-    if (expectImage) return promptAvailability(false);
     return "unavailable";
   }
 }
 
 function coerceTransform(value: unknown): TransformName {
   const text = typeof value === "string" ? value : "none";
-  const allowed = new Set(RESPONSE_SCHEMA.items.properties.transform.enum);
+  const allowed = new Set<string>(TRANSFORMS);
   return allowed.has(text) ? (text as TransformName) : "none";
 }
 
@@ -99,37 +101,21 @@ function parseCandidates(
   }
   if (!Array.isArray(parsed)) return null;
 
-  const fieldById = new Map(fields.map((field) => [field.id, field]));
+  const ids = new Set(fields.map((field) => field.id));
   const allowedKeys = new Set(profileKeys);
-  return parsed
-    .map((item): MappingCandidate | null => {
-      if (!item || typeof item !== "object") return null;
-      const record = item as Record<string, unknown>;
-      if (typeof record.fieldId !== "string" || typeof record.profileKey !== "string") {
-        return null;
-      }
-      const field = fieldById.get(record.fieldId);
-      if (!field) return null;
-      const profileKey = record.profileKey === "SKIP" || allowedKeys.has(record.profileKey)
-        ? record.profileKey
-        : "SKIP";
-      const selectedOptionValue =
-        typeof record.selectedOptionValue === "string" &&
-        field.options?.some((option) => option.value === record.selectedOptionValue)
-          ? record.selectedOptionValue
-          : undefined;
-      return {
-        fieldId: record.fieldId,
-        profileKey,
-        transform: coerceTransform(record.transform),
-        confidence:
-          profileKey === "SKIP"
-            ? 0
-            : Math.max(0, Math.min(1, typeof record.confidence === "number" ? record.confidence : 0)),
-        ...(selectedOptionValue ? { selectedOptionValue } : {})
-      };
-    })
-    .filter((item): item is MappingCandidate => item !== null);
+  const candidates = new Map<string, MappingCandidate>();
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const { fieldId, profileKey, transform, confidence } = item;
+    if (!ids.has(fieldId)) continue;
+    if (candidates.has(fieldId) || !allowedKeys.has(profileKey) ||
+        !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      candidates.set(fieldId, { fieldId, profileKey: "SKIP", transform: "none", confidence: 0 });
+      continue;
+    }
+    candidates.set(fieldId, { fieldId, profileKey, transform: coerceTransform(transform), confidence });
+  }
+  return [...candidates.values()];
 }
 
 export async function mapFieldsWithPromptApi(
@@ -140,12 +126,15 @@ export async function mapFieldsWithPromptApi(
 ): Promise<{ candidates: MappingCandidate[]; visionUsed: boolean } | null> {
   const model = languageModel();
   if (!model?.create) return null;
+  const eligible = fields.filter((field) => safetyDecision(field).action === "allow");
+  if (!eligible.length || !profileKeys.length) return null;
+  if (eligible.length !== fields.length) screenshot = undefined;
 
   const availability = await promptAvailability(Boolean(screenshot));
-  if (availability === "unavailable" || availability === "downloading") return null;
+  if (availability !== "available") return null;
 
   const payload = {
-    fields: fields.map((field) => ({
+    fields: eligible.map(({ currentValue: _value, ...field }) => ({
       ...field,
       bbox: {
         x: Math.round(field.bbox.x),
@@ -161,26 +150,27 @@ export async function mapFieldsWithPromptApi(
     pageLang: page.pageLang
   };
 
-  let session: Awaited<ReturnType<NonNullable<LanguageModelLike["create"]>>> | null = null;
+  let session: Session | null = null;
   try {
-    session = await model.create({
+    session = await withDeadline(model.create({
       systemPrompt: SYSTEM_PROMPT,
       responseConstraint: RESPONSE_SCHEMA,
       ...(screenshot ? { expectedInputs: [{ type: "image" }] } : {})
-    });
+    }), 2500, dispose);
+    if (!session) return null;
     const input = screenshot
       ? [
           { type: "text", value: JSON.stringify(payload) },
           { type: "image", value: screenshot }
         ]
       : JSON.stringify(payload);
-    const response = await session.prompt(input);
-    const candidates = parseCandidates(response, fields, profileKeys);
+    const response = await withDeadline(session.prompt(input), 5000);
+    const candidates = parseCandidates(response, eligible, profileKeys);
     if (!candidates) return null;
     return { candidates, visionUsed: Boolean(screenshot) };
   } catch {
     return null;
   } finally {
-    session?.destroy?.();
+    if (session) dispose(session);
   }
 }
