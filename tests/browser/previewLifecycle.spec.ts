@@ -5,11 +5,19 @@ const overlay = "[data-formpilot-overlay='true']";
 
 test("reviews the next wizard step from the preview and Escape clears the request", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget(base + "wizard/linear.html");
+  await page.setViewportSize({ width: 320, height: 480 });
   const popup = await preview(page, extensionId, tabId);
   const firstId = await popup.locator("main").getAttribute("data-request-id");
   await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.locator("[name=given]")).toHaveValue("Avery");
   await expect(page.locator("[name=email]")).toHaveValue("");
+  await focusButton(page, "Minimise preview");
+  await page.keyboard.press("Enter");
+  await focusButton(page, "Show FormPilot preview");
+  await page.keyboard.press("Enter");
+  await expectPreviewText(page, "Filled and verified 1 field.");
+  await focusButton(page, "Minimise preview");
+  await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Next" }).click();
   await focusButton(page, "Review this step");
   await page.keyboard.press("Enter");

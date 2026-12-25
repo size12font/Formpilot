@@ -70,6 +70,7 @@ function Overlay(props: OverlayProps) {
   })));
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<"confirm" | "reading" | "retry">();
+  const [minimised, setMinimised] = useState(false);
   const restore = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (busy || !restore.current) return;
@@ -110,6 +111,7 @@ function Overlay(props: OverlayProps) {
 
   const reviewStep = async () => {
     if (busy || !selectedFormKey) return;
+    setMinimised(false);
     if (!review && rows.some((row) =>
       (row.edited && row.status === "ready") || (row.textEdited && row.result !== "ok")
     )) {
@@ -222,7 +224,7 @@ function Overlay(props: OverlayProps) {
   }
 
   return (
-    <section class="fp-panel" role="dialog" aria-label="FormPilot preview"
+    <section class={minimised ? "fp-panel fp-minimised" : "fp-panel"} role="dialog" aria-label="FormPilot preview"
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "Escape" && !event.isComposing) {
@@ -347,17 +349,23 @@ function Overlay(props: OverlayProps) {
               setReview(undefined);
               summary.current?.focus({ preventScroll: true });
             }}>Go back</button>
-          : <button type="button" onClick={props.onCancel}>Close</button>}
-        {!review && corrections.length > 0 && (
+          : canReview && !review
+            ? <button type="button" disabled={busy} aria-expanded={!minimised}
+                aria-label={minimised ? "Show FormPilot preview" : "Minimise preview"}
+                onClick={() => setMinimised(!minimised)}>
+                {minimised ? "FormPilot ↑" : "Minimise"}
+              </button>
+            : <button type="button" onClick={props.onCancel}>Close</button>}
+        {!minimised && !review && corrections.length > 0 && (
           <button type="button" onClick={save} disabled={busy}>Save matches</button>
         )}
         {canReview && review !== "reading" && (
-          <button class={review || !selected.length ? "fp-primary" : undefined}
+          <button class={review || minimised || !selected.length ? "fp-primary" : undefined}
             type="button" onClick={reviewStep} disabled={busy}>
             {review === "confirm" ? "Discard and review" : review === "retry" ? "Try again" : "Review this step"}
           </button>
         )}
-        {!review && (!canReview || selected.length > 0) && <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}
+        {!minimised && !review && (!canReview || selected.length > 0) && <button class="fp-primary" type="button" onClick={fill} disabled={busy || invalid || !selected.length}
           aria-describedby={embeddedOrigin ? "fp-origin" : undefined}>
           Fill ({selected.length})
         </button>}
@@ -400,6 +408,9 @@ const STYLE = `
   .fp-header p { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
   .fp-header button { flex-shrink: 0; }
   .fp-actions { flex-wrap: wrap; border-top: 1px solid #e5e7eb; border-bottom: 0; }
+  .fp-minimised { top: auto; bottom: 16px; width: fit-content; max-width: calc(100vw - 32px); }
+  .fp-minimised > :not(.fp-actions) { display: none; }
+  .fp-minimised .fp-actions { padding: 6px; border: 0; }
   h2 { font-size: 16px; margin: 0; font-weight: 700; }
   p { margin: 2px 0 0; color: #475569; font-size: 12px; }
   button, input, textarea, select {

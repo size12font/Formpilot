@@ -1,8 +1,13 @@
 # 15 FormPilot experiments, in priority order
 
-The first idea is implemented locally and ready for a usability study.
-The demo now leads to installation instructions, but we have no evidence yet that more people can install FormPilot.
-For existing users, test a second-step preview next.
+The first two experiments now work in local builds.
+Visitors can open the installation guide after the demo, and people filling a wizard can review the next step without reopening the extension.
+We have tested the interactions with synthetic data.
+We have no user evidence yet about installation or completion rates.
+
+**Next decision.** Test the two changes independently before building a third.
+If people keep accepting a wrong saved choice, prioritise forgetting that match.
+If they miss a wrong first suggestion, try explaining the evidence first.
 
 ## How to read the ranking
 
@@ -21,7 +26,7 @@ Stop any experiment that writes to a protected field, loses an edit or submits a
 | Priority | Why this comes first | What would change the order |
 | --- | --- | --- |
 | 1 | Every demo finisher can use the guide without granting access to a page. | If command-line setup blocks most people, improve distribution before tuning the link. |
-| 2 | A wizard requires another preview even when the first fill goes perfectly. | Move it down if people already find the shortcut and finish the next step unaided. |
+| 2 | A new field can appear after one choice, even without leaving the page. | Move it down if people already find the shortcut and finish the next step unaided. |
 | 3 | A saved mistake can affect every return visit. | Move it down if host isolation and import cleanup resolve most reported mistakes. |
 | 4 | Clear evidence could help reviewers spot a wrong suggestion. | Move it up if reviewers approve plausible mistakes more often than they get stuck on a wizard. |
 | 5 | Shorter setup could help first-time users, but requires a new page-to-editor data flow. | Move it up only if people still abandon the compact editor before saving one detail. |
@@ -46,7 +51,12 @@ In [the demo](website/main.js), a successful fill reveals **Try the Chrome previ
 The link sits outside the form and targets the focusable `#install` summary in [the FAQ](website/index.html).
 The guide lists the required software, source, build commands, unpacked folder, site access and first profile step.
 The [browser tests](tests/browser/website.spec.ts) check the keyboard path, narrow screens, direct links, reopening, Undo and cancelled runs.
+The first available checkbox receives focus and announces the sample value.
+A visitor who completes the last field by hand can try another form without registering a demo success.
 No tracking was added.
+Give both groups the same clean desktop Chrome setup and a synthetic signup task.
+Count installation only when the participant opens the unpacked extension and sees **Create profile**.
+Report the share who also reach one verified synthetic fill, so an installation that never works stays visible.
 Aim for a 20 percentage point increase in unaided installations within ten minutes, with no increase in people loading the wrong folder.
 
 ### 2. Show what changed on the next step
@@ -62,18 +72,22 @@ Aim for a 20 percentage point increase in unaided installations within ten minut
   Refreshing automatically could undo a deselection or apply a value meant for the previous step.
   Start with an explicit action after a fill.
 
-#### Implementation sketch
+#### Implementation sketch and local result
 
-Add **Review this step** beside the verified result in `Overlay.tsx`.
-Offer it only after verification, when no choice is being saved.
-Send the old request ID to the worker, which can check the sending tab and top document against the active request.
-Retire that request and run `extractAllFrames` with a new ID.
-Compare field keys in memory within the same form and frame, including label provenance and question text.
-Always rebuild the proposed values, preserve existing page entries and require another Fill click.
-If the page changes again or the profile locks, drop the comparison and explain why a fresh preview is needed.
-Extend `fixtures/wizard/linear.html` with a conditional province field and a reused input.
-Compare two groups who both completed step one.
-Advance if more participants complete step two unaided and no test carries a selection to a different question.
+After a fill, [the preview](src/content/overlay/Overlay.tsx) offers **Review this step** and warns before discarding unsaved choices.
+The worker checks the original tab, top document and form, then scans again under a fresh request ID without capturing the open panel.
+[The comparison](src/background/stepReview.ts) uses a temporary identifier for the live form so another form cannot take its place by reusing an HTML ID.
+New questions appear first.
+Previously seen questions start unchecked, and page entries stay untouched.
+The user must choose **Fill** again.
+A full navigation, a new form element or a different frame requires a fresh preview.
+
+[Browser checks](tests/browser/previewLifecycle.spec.ts) cover a wizard, a conditional province field, a manual edit, a vanished form, cancellation and unsaved choices.
+[Integration checks](tests/integration/stepReview.test.ts) cover a reused input and a replacement form.
+For the study, assign people who finish step one to either the current popup shortcut or the new in-panel action.
+Ask them to change country, skip an email field and finish the province field without a hint.
+Use the share who finish correctly within one minute as the primary measure.
+Keep the action if completion rises by at least 10 percentage points and no skipped or edited answer is overwritten.
 
 ### 3. Let people forget one form
 
@@ -88,16 +102,21 @@ Advance if more participants complete step two unaided and no test carries a sel
 
 #### Implementation sketch
 
-In `signatureCache.ts`, expose whether a candidate came from a saved correction.
+[The cache reader](src/background/signatureCache.ts) already distinguishes manual corrections from verified suggestions.
+Preserve that distinction when creating a preview row.
 Carry that flag through the message schema to an expandable control in the preview.
 On confirmation, send only the request ID and one field ID.
 Each cache entry covers a document and can contain several forms.
 Have the worker resolve the form from the active request, hash only its field keys and remove exactly those keys under the existing profile lock.
 Delete an empty entry and preserve all other entries.
 If the page or profile changes before confirmation, retire the request and make no deletion.
-Rebuild the suggestions and show what changed before any further writes.
+Use the same document and form checks as **Review this step** before replacing the preview.
+A local rule may propose the same value again.
+Show that it is a fresh suggestion and start the affected rows unchecked.
 Test two forms in the same document and an embedded copy on another origin.
 Require the forgotten correction to disappear after reload and all other corrections to survive.
+Test a failed storage write too.
+Keep the previous matches visible and never announce a deletion until storage confirms it.
 
 ### 4. Explain a match in one line
 
@@ -117,6 +136,9 @@ Pass the code through `FillPlanEntrySchema` and render a local sentence in a nat
 For example, “The visible label and the browser’s email hint agree.”
 Avoid storing the reason or requesting a second model response.
 For a remembered choice, say whether the user saved it or FormPilot reused a previously verified fill.
+Hide the explanation once the person manually changes the source.
+If a rule only has nearby text, never describe it as a field label.
+Start with a conflict and a saved choice, then add explanations for straightforward matches only if people use them.
 Use fixtures with a swapped company label, a remembered choice and two conflicting hints.
 Include correct suggestions as controls and count false alarms as well as missed errors.
 Advance if more participants identify wrong matches and median review time rises by less than 10%.
@@ -140,14 +162,34 @@ Pass only recognised key names to the extension editor, never page-supplied labe
 Keep the request in extension session storage, expire it on navigation or cancellation and keep the requested keys out of URLs.
 Ask the user to choose what to save, then check that the original document is still open and request a fresh preview.
 If it changed, leave the profile saved and ask the user to reopen the target form.
+Expire the setup request after five minutes or on the first successful read.
+If there are no supported keys, leave the regular **Create profile** action available without opening another tab.
 Test a two-field signup, a password-only page and a tab that navigates during setup.
 Advance only if the first verified fill is faster than with the current compact editor and people save no extra details.
+
+## What would move the remaining ideas up
+
+Run these small tests before funding engineering time.
+Each row identifies the observation that would make the experiment worth doing next.
+
+| Rank | Low-cost test | Reason to move it up |
+| --- | --- | --- |
+| 6 | Ask people to explain the permission screen using the updated FAQ. | They still think granting access sends their entire profile to a site. |
+| 7 | Give keyboard users three deliberate errors among 40 fields. | They miss one with **Next issue** and catch it with a filtered prototype. |
+| 8 | Offer a practice task after a visitor completes the web demo. | They can perform the practice task but hesitate to open the real preview unaided. |
+| 9 | Ask visitors what happens to passwords and prior entries before showing a challenge. | They predict overwrites or automatic submission despite reading the current copy. |
+| 10 | Observe recovery after a deliberate mistake on a disposable local form. | People lose unrelated edits or abandon the task while undoing a fill by hand. |
+| 11 | Compare a valid date and phone number against the values accepted by two locales. | People enter a valid but different date or dialling code. |
+| 12 | Offer two contact forms with the same heading and different destinations. | The site name alone fails to prevent a wrong first selection. |
+| 13 | Ask someone to save a fictional department and reuse it the next day. | They understand the feature but fail at the JSON editor. |
+| 14 | Ask people to alternate work and personal tasks using the new primary selectors. | Correct defaults still leave the wrong address paired with a work email. |
+| 15 | Ask returning participants which fields they believe the extension filled. | They consistently undervalue verified fills and want a private record. |
 
 ## Next experiments
 
 ### 6. Explain page access with a working example
 
-- **Problem.** The new guide mentions site access, but someone expecting a local utility may still misunderstand the permission prompt.
+- **Problem.** The guide and privacy answer describe site access and local screenshots, but the Chrome permission prompt can still be confusing.
 - **Idea.** Extend the guide to show where the content script runs, what starts a scan, what the local model can see and when the website receives a value.
   Let people expand a fictional embedded form to see its separate origin.
 - **Expected impact.** Fewer people should abandon installation because they misunderstand the permission prompt.
@@ -246,7 +288,7 @@ Advance only if the first verified fill is faster than with the current compact 
 - **Effort.** 5 to 8 days.
 - **Measure.** Alternate work and personal forms in a test session and count wrong-group values that survive review.
 - **Critique.** Groups introduce another place to manage personal data, and names such as “Work” can conceal a mixed group.
-  Compare against the numbered contact choices and primary records now used in the preview.
+  Compare against the numbered contact choices in the preview and the new primary selectors in Settings.
   First measure how often people with several imported contacts still choose the wrong one.
 
 ### 15. Show a local receipt for saved typing
