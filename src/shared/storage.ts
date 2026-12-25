@@ -87,14 +87,14 @@ export async function getProfile(): Promise<Profile | undefined> {
   return state.interrupted ? undefined : state.profile;
 }
 
-// Serialise edits, unlocks and locks across options tabs. Chrome extension
+// Serialise edits, credential changes and mapping writes. Chrome extension
 // pages have Web Locks. The fallback also supports non-browser unit tests.
-async function updateProfile<T>(action: () => Promise<T>): Promise<T> {
+export async function withProfileLock<T>(action: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request("formpilot-profile", action) : action();
 }
 
 export function unlockProfile(passphrase: string): Promise<Profile> {
-  return updateProfile(async () => {
+  return withProfileLock(async () => {
     const { settings, encrypted } = await readStoredProfile();
     if (!settings.encryptionEnabled || !encrypted) throw new Error("No encrypted profile.");
     const profile = await decryptProfile(encrypted, passphrase);
@@ -109,7 +109,7 @@ function clearPassphrase() {
 }
 
 export function lockProfile(): Promise<void> {
-  return updateProfile(clearPassphrase);
+  return withProfileLock(clearPassphrase);
 }
 
 export function saveProfile(
@@ -118,7 +118,7 @@ export function saveProfile(
   newPassphrase?: string,
   expected?: { profile: Profile | undefined; settings: Settings }
 ): Promise<"saved" | "locked" | "session-error" | "changed"> {
-  return updateProfile(async () => {
+  return withProfileLock(async () => {
     const next = parseProfile(profile);
     const stored = await readStoredProfile();
     const target = readSettings(settings ?? stored.settings);
@@ -172,7 +172,7 @@ export function saveProfile(
 }
 
 export function deleteProfile(): Promise<void> {
-  return updateProfile(async () => {
+  return withProfileLock(async () => {
     await clearPassphrase();
     await chrome.storage.local.remove([
       PROFILE_KEY, ENCRYPTED_PROFILE_KEY, SETTINGS_KEY, CACHE_KEY, CACHE_KEY_V1
