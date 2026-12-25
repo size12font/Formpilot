@@ -109,7 +109,8 @@ export function setupContentScript(): void {
       extractedFor = message.requestId;
       sendResponse({
         fields: extractFields(message.frame),
-        url: window.location.href,
+        // Matching needs the site and path, never a query, fragment or data URL.
+        url: /^https?:$/.test(location.protocol) ? location.origin + location.pathname : "about:blank",
         pageLang: document.documentElement.lang || navigator.language || "en",
         pageTitle: document.title,
         layout: frameLayout()

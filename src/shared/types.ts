@@ -60,7 +60,6 @@ export interface FrameLayout {
 export interface FrameRef {
   frameId: number;
   documentId: string;
-  url: string;
   origin: string;
   isTop: boolean;
 }

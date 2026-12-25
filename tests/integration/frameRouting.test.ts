@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { extractAllFrames, frameContexts, visibleDocuments } from "@/background/frameCoordinator";
+import { embeddedDocumentVisible, extractAllFrames, frameContexts, visibleDocuments } from "@/background/frameCoordinator";
 
 const top = { path: [], visibleChildren: [0], hasChildren: true };
 const child = { path: [0], visibleChildren: [], hasChildren: false };
@@ -58,7 +58,7 @@ describe("frame coordinator", () => {
               bbox: { x: 0, y: 0, w: 100, h: 20 }
             }
           ],
-          url: message.frame.url,
+          url: message.frame.isTop ? "https://example.test/" : "https://forms.test/embed",
           pageLang: "en",
           pageTitle: "Form"
         }))
@@ -68,10 +68,39 @@ describe("frame coordinator", () => {
 
   it("enumerates top and child documents", async () => {
     const frames = await frameContexts(7);
+    expect(frames.every((frame) => !("url" in frame))).toBe(true);
     expect(frames.map((frame) => [frame.documentId, frame.isTop])).toEqual([
       ["top-document", true],
       ["child-document", false]
     ]);
+  });
+
+  it("keeps the top form available when another document stops responding", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.mocked(chrome.tabs.sendMessage);
+      const reply = send.getMockImplementation()!;
+      send.mockImplementationOnce(reply).mockImplementationOnce(() => new Promise(() => {}));
+      const scan = extractAllFrames(7, "scan");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(await Promise.race([scan, "pending"])).toMatchObject([{ frame: { isTop: true } }]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses an embedded fill when its parent stops reporting visibility", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(chrome.tabs.sendMessage).mockImplementationOnce(() => new Promise(() => {}))
+        .mockImplementationOnce(async () => child);
+      const check = embeddedDocumentVisible(7, "top-document", "child-document");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(await Promise.race([check, "pending"])).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never infers a frame's origin from a URL when Chrome withholds it", async () => {
@@ -118,8 +147,7 @@ describe("frame coordinator", () => {
     registerFrameContext({
       tabId: 7,
       frameId: 0,
-      documentId: "old-document",
-      url: "https://example.test/old"
+      documentId: "old-document"
     });
     (chrome.runtime.getContexts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       {
@@ -143,6 +171,8 @@ describe("frame coordinator", () => {
     const parent = { frame: embedded!, layout: { ...child, visibleChildren: [1] } };
     const root = { frame: main!, layout: top };
     expect(visibleDocuments([leaf, parent, root]).has("nested")).toBe(true);
+    const replacement = { ...parent, frame: { ...embedded!, documentId: "replacement" } };
+    expect(visibleDocuments([leaf, parent, replacement, root])).toEqual(new Set(["top-document"]));
     expect(visibleDocuments([root, leaf]).has("nested")).toBe(false);
     expect(visibleDocuments([root, { ...parent, layout: null }, leaf]).has("nested")).toBe(false);
     expect(visibleDocuments([{ ...root, layout: { ...top, visibleChildren: [] } }, parent, leaf]))

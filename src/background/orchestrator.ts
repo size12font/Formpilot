@@ -420,7 +420,6 @@ export function setupBackground(): void {
         ...(sender.tab?.id !== undefined ? { tabId: sender.tab.id } : {}),
         ...(sender.frameId !== undefined ? { frameId: sender.frameId } : {}),
         ...(sender.documentId ? { documentId: sender.documentId } : {}),
-        ...(sender.url ? { url: sender.url } : {}),
         ...(sender.origin ? { origin: sender.origin } : {})
       });
       return false;

@@ -6,7 +6,6 @@ const BboxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.
 const FrameRefSchema = z.object({
   frameId: z.number(),
   documentId: z.string(),
-  url: z.string(),
   origin: z.string(),
   isTop: z.boolean()
 });
