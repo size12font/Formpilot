@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./fixtures";
+import { test, expect, fill, focusButton, requestCount } from "./fixtures";
 
 const base = "http://127.0.0.1:8765/fixtures/";
 const overlay = "[data-formpilot-overlay='true']";
@@ -12,36 +12,6 @@ async function preview(page: Page, extensionId: string, tabId: number) {
   await expect(page.locator(overlay)).toHaveCount(1);
   await page.bringToFront();
   return popup;
-}
-
-// The extension deliberately mounts into a closed shadow root. Interact with
-// the actual controls through the accessibility tree, as a keyboard user would.
-async function focusButton(page: Page, name: string) {
-  await page.bringToFront();
-  await page.waitForFunction(() => document.hasFocus());
-  const cdp = await page.context().newCDPSession(page);
-  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
-  const button = nodes.find((node) => node.role?.value === "button" && node.name?.value === name);
-  expect(button?.backendDOMNodeId, `Accessible button ${name}`).toBeDefined();
-  await cdp.send("DOM.focus", { backendNodeId: button!.backendDOMNodeId! });
-  await cdp.detach();
-}
-
-async function fill(page: Page, count: number, outcome: string) {
-  await focusButton(page, `Fill (${count})`);
-  await page.keyboard.press("Enter");
-  const cdp = await page.context().newCDPSession(page);
-  await expect.poll(async () => {
-    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
-    return nodes.filter((node) => node.role?.value === "StaticText")
-      .map((node) => node.name?.value).join(" ");
-  }, { timeout: 25_000 }).toContain(outcome);
-  await cdp.detach();
-}
-
-async function requestCount(popup: Page) {
-  return popup.evaluate(async () => (await chrome.storage.session.getKeys())
-    .filter((key) => key.startsWith("activeRequest:")).length);
 }
 
 test("refreshing a wizard step replaces the preview and Escape clears the request", async ({ openTarget, extensionId }) => {

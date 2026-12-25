@@ -50,3 +50,33 @@ export const test = base.extend<{
 });
 
 export { expect };
+
+// The extension deliberately mounts into a closed shadow root. Interact with
+// the actual controls through the accessibility tree, as a keyboard user would.
+export async function focusButton(page: Page, name: string) {
+  await page.bringToFront();
+  await page.waitForFunction(() => document.hasFocus());
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  const button = nodes.find((node) => node.role?.value === "button" && node.name?.value === name);
+  expect(button?.backendDOMNodeId, `Accessible button ${name}`).toBeDefined();
+  await cdp.send("DOM.focus", { backendNodeId: button!.backendDOMNodeId! });
+  await cdp.detach();
+}
+
+export async function fill(page: Page, count: number, outcome: string) {
+  await focusButton(page, `Fill (${count})`);
+  await page.keyboard.press("Enter");
+  const cdp = await page.context().newCDPSession(page);
+  await expect.poll(async () => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    return nodes.filter((node) => node.role?.value === "StaticText")
+      .map((node) => node.name?.value).join(" ");
+  }, { timeout: 25_000 }).toContain(outcome);
+  await cdp.detach();
+}
+
+export async function requestCount(popup: Page) {
+  return popup.evaluate(async () => (await chrome.storage.session.getKeys())
+    .filter((key) => key.startsWith("activeRequest:")).length);
+}

@@ -44,15 +44,20 @@ Then open `chrome://extensions`:
 1. Enable **Developer mode**.
 2. Choose **Load unpacked**.
 3. Select `dist/chrome-mv3`.
-4. Open FormPilot settings and create your local profile.
+4. Open FormPilot and choose **Create profile**.
+   Start with a name or email and choose **Save**.
 
 ## Use
 
 1. Open a page containing a form.
-2. Select the FormPilot extension or press `Command-Shift-Y` on macOS / `Ctrl-Shift-Y` elsewhere.
-3. Review proposed mappings in the side panel.
-4. Disable or correct any field.
-5. Choose **Fill**. FormPilot does not submit the form.
+2. Open FormPilot and choose **Preview this form**, or press `Command-Shift-Y` on macOS or `Ctrl-Shift-Y` elsewhere.
+3. If the page contains several forms, check the form and any embedded site's origin in the picker.
+4. Uncheck fields to skip them or edit a proposed text value for this fill only.
+   To reuse a different profile field, choose it in the dropdown and select **Save matches**.
+5. Choose **Fill** and review the verification results.
+   FormPilot leaves submission to you.
+   Press Escape while the preview has focus to close it.
+6. On a multi-step form, advance the page yourself and preview the next step again.
 
 ## Local profile
 
@@ -67,7 +72,19 @@ Profiles can include identity, contact, address, document, work, and custom fiel
 
 ## Privacy and safety
 
-FormPilot does not send profile or form data to an external service. Runtime network access is covered by a dedicated guard test. Optional profile encryption uses a passphrase-derived AES-GCM key, and the passphrase remains in session storage.
+FormPilot does not send profile or form data to an external mapping service.
+When Chrome's on-device model supports images, FormPilot may use a local screenshot of the active tab to help match fields.
+A site can read the values you fill before you submit, so use FormPilot only on pages you trust.
+
+Optional profile encryption uses a passphrase-derived AES-GCM key.
+Chrome keeps the passphrase in extension session storage until you lock the profile or restart Chrome.
+FormPilot cannot recover a lost passphrase.
+JSON exports are readable even when the saved profile is encrypted.
+
+Preview records include proposed values in extension session storage and expire after 15 minutes.
+Closing the preview or locking the profile retires the request.
+Local matches store field fingerprints and profile keys so they can be reused without saving the filled values.
+Deleting the profile also clears its settings and saved matches.
 
 The extension requests broad host access because form extraction and filling happen on the page you explicitly activate. FormPilot still applies these write boundaries:
 
@@ -102,7 +119,12 @@ flowchart LR
 ```bash
 pnpm verify
 pnpm test:browser:fixtures
+pnpm test:browser:production
 ```
+
+The fixture command builds with a synthetic profile.
+The production check rebuilds without that fallback and tests setup, a one-time edit and deletion in a fresh Chromium profile.
+Run the production check or `pnpm build` before loading the extension for personal use.
 
 The latest sealed real-site matrix covers **100 sites across 36 countries**: **85 pass, 15 safe partial, 0 fail, and 0 submissions**. “Safe partial” means the page was reachable but no safe actionable field remained. See the [remediation summary](qa-results/2026-07-10/remediation-summary.md) and [full QA report](qa-results/2026-07-10/in-the-wild-report.md).
 
