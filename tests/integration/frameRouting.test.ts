@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { extractAllFrames, frameContexts } from "@/background/frameCoordinator";
+import { extractAllFrames, frameContexts, visibleDocuments } from "@/background/frameCoordinator";
+
+const top = { path: [], visibleChildren: [0], hasChildren: true };
+const child = { path: [0], visibleChildren: [], hasChildren: false };
 
 describe("frame coordinator", () => {
   beforeEach(() => {
@@ -34,6 +37,7 @@ describe("frame coordinator", () => {
       },
       tabs: {
         sendMessage: vi.fn(async (_tabId, message) => ({
+          layout: message.frame.isTop ? top : child,
           fields: [
             {
               id: "fp-1",
@@ -125,6 +129,19 @@ describe("frame coordinator", () => {
     ]);
   });
 
+  it("requires every host in a nested frame path to be visible", async () => {
+    const [main, embedded] = await frameContexts(7);
+    const nested = { ...embedded!, documentId: "nested" };
+    const leaf = { frame: nested, layout: { ...child, path: [0, 1] } };
+    const parent = { frame: embedded!, layout: { ...child, visibleChildren: [1] } };
+    const root = { frame: main!, layout: top };
+    expect(visibleDocuments([leaf, parent, root]).has("nested")).toBe(true);
+    expect(visibleDocuments([root, leaf]).has("nested")).toBe(false);
+    expect(visibleDocuments([root, { ...parent, layout: null }, leaf]).has("nested")).toBe(false);
+    expect(visibleDocuments([{ ...root, layout: { ...top, visibleChildren: [] } }, parent, leaf]))
+      .toEqual(new Set(["top-document"]));
+  });
+
   it("retries a late-loading document before classifying it empty", async () => {
     const sendMessage = chrome.tabs.sendMessage as ReturnType<typeof vi.fn>;
     sendMessage.mockReset();
@@ -132,11 +149,11 @@ describe("frame coordinator", () => {
       .mockResolvedValueOnce({ fields: [], url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
       .mockResolvedValueOnce({ fields: [], url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
       .mockResolvedValueOnce({
-        fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
+        layout: top, fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
         url: "https://example.test/", pageLang: "en", pageTitle: "Late"
       });
     sendMessage.mockResolvedValueOnce({
-      fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
+      layout: child, fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
       url: "https://example.test/", pageLang: "en", pageTitle: "Late"
     });
     await expect(extractAllFrames(7, "late-request")).resolves.toHaveLength(2);

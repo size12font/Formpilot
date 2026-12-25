@@ -51,6 +51,12 @@ export interface ProfileField {
   value: string;
 }
 
+export interface FrameLayout {
+  path: number[];
+  visibleChildren: number[];
+  hasChildren: boolean;
+}
+
 export interface FrameRef {
   frameId: number;
   documentId: string;

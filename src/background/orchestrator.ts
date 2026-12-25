@@ -1,4 +1,5 @@
 import {
+  embeddedDocumentVisible,
   extractAllFrames,
   forgetTab,
   registerFrameContext,
@@ -66,7 +67,7 @@ async function aggregatePlan(
   profile: NonNullable<Awaited<ReturnType<typeof getProfile>>>,
   preferredFrameId?: number
 ): Promise<FillPlan> {
-  const canCapture = extractions.length === 1 &&
+  const canCapture = extractions.length === 1 && extractions[0]?.layout?.hasChildren === false &&
     extractions[0]?.fields.every((field) => safetyDecision(field).action === "allow");
   const screenshot = canCapture ? await captureViewport(tab) : undefined;
   const plans = await Promise.all(
@@ -246,6 +247,10 @@ async function executeRequest(
     entry.formKey !== first.formKey || entry.ref?.documentId !== documentId
   )) return [];
 
+  if (documentId !== request.topDocumentId &&
+      !await embeddedDocumentVisible(request.tabId, request.topDocumentId, documentId)) {
+    return entries.map(({ fieldId }) => ({ fieldId, status: "blocked", expected: "", actual: "" }));
+  }
   const response = await sendToDocument<VerifyResult[]>(request.tabId, documentId, {
     kind: "EXECUTE_FRAME",
     requestId: request.requestId,

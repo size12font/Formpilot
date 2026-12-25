@@ -1,5 +1,6 @@
 import { fillEntries } from "./actuator";
 import { clearExtractedFields, extractFields } from "./extractor";
+import { frameLayout } from "./frameLayout";
 import { highlightField } from "./highlight";
 import { dismissPreview, showPreviewOverlay } from "./overlay";
 import { verifyEntriesLifecycle } from "./verifier";
@@ -107,28 +108,22 @@ export function setupContentScript(): void {
     const message = parseMessage(raw);
     if (!message) return false;
 
-    if (message.kind === "EXTRACT_FIELDS") {
-      sendResponse(
-        fieldsResponse(
-          extractFields(),
-          window.location.href,
-          document.documentElement.lang || navigator.language || "en",
-          document.title
-        )
-      );
+    if (message.kind === "FRAME_LAYOUT") {
+      sendResponse(frameLayout());
       return false;
     }
 
     if (message.kind === "EXTRACT_FRAME") {
       extractedFor = message.requestId;
-      sendResponse(
-        fieldsResponse(
+      sendResponse({
+        ...fieldsResponse(
           extractFields(message.frame),
           window.location.href,
           document.documentElement.lang || navigator.language || "en",
           document.title
-        )
-      );
+        ),
+        layout: frameLayout()
+      });
       return false;
     }
 

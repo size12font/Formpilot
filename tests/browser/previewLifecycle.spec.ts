@@ -191,3 +191,18 @@ test("uses a different profile field once unless Save matches is chosen", async 
   await fill(page, 1, "Filled and verified 1 field.");
   await expect(page.locator("#name")).toHaveValue("Example");
 });
+
+test("skips hidden frame hosts and rechecks an embedded form before filling", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "frames/top.html");
+  const child = page.frameLocator("iframe").locator("#child-email");
+  await expect(child).toBeVisible();
+  await page.locator("#top-email").fill("keep@example.invalid");
+  const popup = await preview(page, extensionId, tabId);
+  await page.locator("iframe").evaluate((host) => { host.style.opacity = "0"; });
+  await fill(page, 1, "Verified 0 of 1.");
+  await expect(child).toHaveValue("");
+  await popup.getByRole("button", { name: "Refresh preview" }).click();
+  await expect(popup.locator("main")).toHaveAttribute("data-diagnostics", /"frameCount":1/);
+  await expect(popup.locator("main")).toHaveAttribute("data-diagnostics", /"ready":0/);
+  await expect(page.locator("#top-email")).toHaveValue("keep@example.invalid");
+});

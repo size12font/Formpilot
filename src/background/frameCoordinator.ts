@@ -1,4 +1,4 @@
-import type { ExtractFieldsResponse, FieldDescriptor, FrameRef } from "../shared/types";
+import type { ExtractFieldsResponse, FieldDescriptor, FrameLayout, FrameRef } from "../shared/types";
 
 const registeredFrames = new Map<number, Map<string, FrameRef>>();
 
@@ -119,6 +119,7 @@ export async function ensureFrameContexts(tabId: number): Promise<FrameRef[]> {
 export interface FrameExtraction extends ExtractFieldsResponse {
   requestId: string;
   frame: FrameRef;
+  layout: FrameLayout | null;
 }
 
 export async function extractFrame(
@@ -130,7 +131,7 @@ export async function extractFrame(
     tabId,
     { kind: "EXTRACT_FRAME", requestId, frame },
     { documentId: frame.documentId }
-  )) as ExtractFieldsResponse;
+  )) as ExtractFieldsResponse & { layout: FrameLayout | null };
   if (!response || !Array.isArray(response.fields)) throw new Error("Invalid frame extraction");
   const fields: FieldDescriptor[] = response.fields.map((field) => ({
     ...field,
@@ -171,6 +172,38 @@ async function extractFrameWhenReady(
   return extraction;
 }
 
+// A visible field in an invisible iframe is still hidden. Walk the chain
+// from the top document and fail closed if any parent failed to respond.
+export function visibleDocuments(
+  frames: Array<{ frame: FrameRef; layout: FrameLayout | null }>
+): Set<string> {
+  const visible = new Set<string>();
+  const eligiblePaths = new Set([""]);
+  const ordered = frames.filter((item) => item.layout)
+    .sort((a, b) => a.layout!.path.length - b.layout!.path.length);
+  for (const { frame, layout } of ordered) {
+    if (!layout || frame.isTop !== (layout.path.length === 0)) continue;
+    const path = layout.path.join("/");
+    if (!eligiblePaths.has(path)) continue;
+    visible.add(frame.documentId);
+    for (const child of layout.visibleChildren) {
+      eligiblePaths.add([...layout.path, child].join("/"));
+    }
+  }
+  return visible;
+}
+
+export async function embeddedDocumentVisible(tabId: number, topId: string, targetId: string): Promise<boolean> {
+  const frames = await frameContexts(tabId);
+  if (!frames.some((frame) => frame.isTop && frame.documentId === topId)) return false;
+  const layouts = await Promise.all(frames.map(async (frame) => ({
+    frame,
+    layout: await sendToDocument<FrameLayout>(tabId, frame.documentId, { kind: "FRAME_LAYOUT" })
+      .catch(() => null)
+  })));
+  return visibleDocuments(layouts).has(targetId);
+}
+
 export async function extractAllFrames(
   tabId: number,
   requestId: string
@@ -179,7 +212,9 @@ export async function extractAllFrames(
   const results = await Promise.allSettled(
     frames.map((frame) => extractFrameWhenReady(tabId, requestId, frame))
   );
-  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const extractions = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const visible = visibleDocuments(extractions);
+  return extractions.filter(({ frame }) => visible.has(frame.documentId));
 }
 
 export async function sendToDocument<T>(

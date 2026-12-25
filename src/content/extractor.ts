@@ -82,7 +82,7 @@ function safetySignals(element: Element): string[] {
   return signals.length === 0 ? ["visible"] : signals;
 }
 
-function isVisible(element: Element): boolean {
+export function isVisible(element: Element): boolean {
   return safetySignals(element).every((signal) => signal === "visible");
 }
 
