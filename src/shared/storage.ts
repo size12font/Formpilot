@@ -71,12 +71,27 @@ function readPlaintext(plaintext: unknown, interrupted: boolean) {
   return undefined;
 }
 
-export async function loadProfile() {
+interface ProfileSnapshot {
+  profile: Profile | undefined;
+  settings: Settings;
+  lockedVersion?: string;
+}
+
+function changed(expected: ProfileSnapshot, current: ProfileSnapshot): boolean {
+  // Both profiles have been parsed in schema order. A locked editor has only
+  // the random IV, which changes with every encrypted save.
+  return expected.lockedVersion !== current.lockedVersion ||
+    expected.settings.encryptionEnabled !== current.settings.encryptionEnabled ||
+    expected.settings.simulateTyping !== current.settings.simulateTyping ||
+    JSON.stringify(expected.profile) !== JSON.stringify(current.profile);
+}
+
+export async function loadProfile(): Promise<ProfileSnapshot & { locked: boolean; interrupted: boolean }> {
   const { settings, plaintext, encrypted } = await readStoredProfile();
   if (settings.encryptionEnabled && encrypted) {
     const passphrase = await sessionPassphrase();
     const profile = passphrase ? await decryptProfile(encrypted, passphrase) : undefined;
-    return { settings, profile, locked: !profile, interrupted: false };
+    return { settings, profile, locked: !profile, interrupted: false, ...(!profile && { lockedVersion: encrypted.iv }) };
   }
   const interrupted = settings.encryptionEnabled;
   return { settings, profile: readPlaintext(plaintext, interrupted), locked: false, interrupted };
@@ -116,7 +131,7 @@ export function saveProfile(
   profile: Profile,
   settings?: Settings,
   newPassphrase?: string,
-  expected?: { profile: Profile | undefined; settings: Settings }
+  expected?: ProfileSnapshot
 ): Promise<"saved" | "locked" | "session-error" | "changed"> {
   return withProfileLock(async () => {
     const next = parseProfile(profile);
@@ -131,15 +146,7 @@ export function saveProfile(
     } else {
       current = readPlaintext(stored.plaintext, stored.settings.encryptionEnabled);
     }
-    // Both snapshots have been parsed in schema order. Compare inside the lock
-    // so an older options tab cannot silently replace another tab's edits.
-    if (expected && (
-      stored.settings.encryptionEnabled !== expected.settings.encryptionEnabled ||
-      stored.settings.simulateTyping !== expected.settings.simulateTyping ||
-      JSON.stringify(current) !== JSON.stringify(expected.profile)
-    )) {
-      return "changed";
-    }
+    if (expected && changed(expected, { profile: current, settings: stored.settings })) return "changed";
 
     if (newPassphrase) passphrase = newPassphrase;
     if (target.encryptionEnabled && !passphrase?.trim()) {
@@ -158,6 +165,7 @@ export function saveProfile(
       try {
         await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
       } catch {
+        await clearPassphrase().catch(() => {});
         return "locked";
       }
     } else {
@@ -171,11 +179,13 @@ export function saveProfile(
   });
 }
 
-export function deleteProfile(): Promise<void> {
+export function deleteProfile(expected: ProfileSnapshot): Promise<"deleted" | "changed"> {
   return withProfileLock(async () => {
+    if (changed(expected, await loadProfile())) return "changed";
     await clearPassphrase();
     await chrome.storage.local.remove([
       PROFILE_KEY, ENCRYPTED_PROFILE_KEY, SETTINGS_KEY, CACHE_KEY, CACHE_KEY_V1
     ]);
+    return "deleted";
   });
 }

@@ -47,7 +47,7 @@ export function ProfileEditor() {
     clearPasswords();
   };
 
-  const reload = async () => {
+  const reload = async (sessionEnded = false) => {
     const request = ++generation.current;
     setMode("loading");
     setOriginal(undefined);
@@ -62,7 +62,9 @@ export function ProfileEditor() {
       if (state.profile) replaceDraft(state.profile);
       setStatus(state.interrupted
         ? "Encryption did not finish. Review your local profile and save it again."
-        : "");
+        : sessionEnded && state.profile && !state.settings.encryptionEnabled
+          ? "Saved on this device without encryption."
+          : "");
       setMode(state.locked ? "locked" : "edit");
     } catch {
       if (request === generation.current) setMode("error");
@@ -71,11 +73,13 @@ export function ProfileEditor() {
 
   useEffect(() => {
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (saving.current) return;
-      const removed = (key: string) => changes[key]?.oldValue != null && changes[key]?.newValue == null;
+      // A save sets the old representation to null when encryption changes.
+      // A lock or deletion from another tab must still retire a queued save.
+      const removed = (key: string) => changes[key]?.oldValue != null &&
+        (saving.current ? changes[key]?.newValue === undefined : changes[key]?.newValue == null);
       const locked = area === "session" && removed(SESSION_PASSPHRASE_KEY);
       const cleared = area === "local" && (removed(PROFILE_KEY) || removed(ENCRYPTED_PROFILE_KEY));
-      if (locked || cleared) void reload();
+      if (locked || cleared) void reload(locked);
     };
     chrome.storage.onChanged.addListener(onChange);
     void reload();
@@ -111,20 +115,20 @@ export function ProfileEditor() {
       confirmationInput.current?.focus();
       return;
     }
+    const request = generation.current;
     setBusy(true);
     saving.current = true;
     setError("");
     try {
       const result = await saveProfile(next, settings, passphrase, original);
+      if (request !== generation.current) return;
       if (result === "changed") {
         setError("Another tab changed your profile. Export your edits before reloading this page.");
         return;
       }
       setDirty(false);
       if (result === "locked") {
-        replaceDraft(cloneEmptyProfile());
-        setOriginal({ settings, profile: undefined, locked: true, interrupted: false });
-        setMode("locked");
+        await reload();
         setStatus("Saved. Unlock your profile to use it in this session.");
         return;
       }
@@ -137,10 +141,12 @@ export function ProfileEditor() {
         setError("Saved locally. Restart Chrome to clear the previous passphrase from memory.");
       }
     } catch {
-      setError("Could not save. Your edits are still here. Check your browser storage and try again.");
+      if (request === generation.current) {
+        setError("Could not save. Your edits are still here. Check your browser storage and try again.");
+      }
     } finally {
       saving.current = false;
-      setBusy(false);
+      if (request === generation.current) setBusy(false);
     }
   };
 
@@ -175,10 +181,15 @@ export function ProfileEditor() {
   };
 
   const remove = async () => {
+    if (!original || busy) return;
     if (!window.confirm("Delete your profile, settings and saved mappings from this browser? This cannot be undone.")) return;
     setBusy(true);
     try {
-      await deleteProfile();
+      const result = await deleteProfile(original);
+      if (result === "changed") {
+        setError("Another tab changed your profile. Reload this page and review it before deleting.");
+        return;
+      }
       await reload();
       setStatus("Profile deleted.");
     } catch {
@@ -227,7 +238,7 @@ export function ProfileEditor() {
       <main class="page">
         <h1>FormPilot Profile</h1>
         <p role="alert">Could not read your local profile. Your saved data has not changed.</p>
-        <button type="button" onClick={reload}>Try again</button>
+        <button type="button" onClick={() => void reload()}>Try again</button>
       </main>
     );
   }

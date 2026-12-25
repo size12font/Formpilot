@@ -142,12 +142,39 @@ describe("profile lifecycle", () => {
     expect(await unlockProfile(passphrase)).toEqual(large);
   });
 
+  it("removes the old passphrase if the session cannot store its replacement", async () => {
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    session.set.mockRejectedValueOnce(new Error("quota"));
+    expect(await saveProfile(QA_PROFILE, encrypted, "another synthetic test")).toBe("locked");
+    expect(session.data[SESSION_PASSPHRASE_KEY]).toBeUndefined();
+    expect(await getProfile()).toBeUndefined();
+    expect(await unlockProfile("another synthetic test")).toEqual(QA_PROFILE);
+  });
+
   it("removes local personal data and mappings without clearing unrelated keys", async () => {
     Object.assign(local.data, { [CACHE_KEY]: {}, [CACHE_KEY_V1]: {}, unrelated: 1 });
     await saveProfile(QA_PROFILE, encrypted, passphrase);
-    await deleteProfile();
+    await deleteProfile(await loadProfile());
     expect(local.data).toEqual({ unrelated: 1 });
     expect(session.data).toEqual({});
+  });
+
+  it("protects another tab's edits from a stale delete, including while locked", async () => {
+    await saveProfile(QA_PROFILE);
+    const before = await loadProfile();
+    await saveProfile({ ...QA_PROFILE, work: { company: "New" } });
+    expect(await deleteProfile(before)).toBe("changed");
+    expect((await getProfile())?.work?.company).toBe("New");
+    await saveProfile(QA_PROFILE, encrypted, passphrase);
+    await lockProfile();
+    const locked = await loadProfile();
+    await unlockProfile(passphrase);
+    await saveProfile({ ...QA_PROFILE, work: { company: "New" } }, encrypted);
+    await lockProfile();
+    expect(await deleteProfile(locked)).toBe("changed");
+    expect(local.data[ENCRYPTED_PROFILE_KEY]).toBeDefined();
+    expect(await deleteProfile(await loadProfile())).toBe("deleted");
+    expect(local.data).toEqual({});
   });
 });
 
@@ -188,6 +215,18 @@ async function submit() {
 }
 
 describe("profile editor", () => {
+  it("shows the reason a deletion stopped and keeps the stale draft available", async () => {
+    await saveProfile(QA_PROFILE);
+    await openEditor();
+    enter("Given name", "Draft");
+    await saveProfile({ ...QA_PROFILE, work: { company: "Updated" } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await act(async () => { document.querySelector<HTMLButtonElement>(".danger")!.click(); });
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("before deleting"));
+    expect((await getProfile())?.work?.company).toBe("Updated");
+    expect(field("Given name").value).toBe("Draft");
+  });
+
   it("preserves imported secondary contacts and addresses on edit and save", async () => {
     await openEditor();
     const profile = structuredClone(QA_PROFILE);
