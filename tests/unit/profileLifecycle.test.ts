@@ -123,11 +123,11 @@ describe("profile lifecycle", () => {
     const original = await loadProfile();
     const updated = { ...QA_PROFILE, work: { company: "Updated" } };
     await saveProfile(updated);
-    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", original)).status).toBe("changed");
+    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", { expected: original })).status).toBe("changed");
     expect(await getProfile()).toEqual(updated);
     const beforeEncryption = await loadProfile();
     await saveProfile(updated, encrypted, passphrase);
-    expect((await saveProfile(updated, DEFAULT_SETTINGS, "", beforeEncryption)).status).toBe("changed");
+    expect((await saveProfile(updated, DEFAULT_SETTINGS, "", { expected: beforeEncryption })).status).toBe("changed");
     expect(local.data[PROFILE_KEY]).toBeUndefined();
   });
 
@@ -137,7 +137,7 @@ describe("profile lifecycle", () => {
     await saveProfile(QA_PROFILE, encrypted, "replacement synthetic phrase");
     const current = local.data[ENCRYPTED_PROFILE_KEY];
     expect(await deleteProfile(stale)).toBe("changed");
-    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", stale)).status).toBe("changed");
+    expect((await saveProfile(QA_PROFILE, DEFAULT_SETTINGS, "", { expected: stale })).status).toBe("changed");
     expect(local.data[ENCRYPTED_PROFILE_KEY]).toEqual(current);
     expect(local.data[PROFILE_KEY]).toBeUndefined();
   });
@@ -168,6 +168,17 @@ describe("profile lifecycle", () => {
     await deleteProfile(await loadProfile());
     expect(local.data).toEqual({ unrelated: 1 });
     expect(session.data).toEqual({});
+  });
+
+  it("removes old mappings in the same local write even if import cleanup fails", async () => {
+    await saveProfile(QA_PROFILE);
+    local.data[CACHE_KEY] = [{ profileKey: "contact.emails[0].value" }];
+    local.remove.mockRejectedValueOnce(new Error("interrupted cleanup"));
+    const result = await saveProfile(cloneEmptyProfile(), DEFAULT_SETTINGS, "", { resetMatches: true });
+    expect(result.status).toBe("saved");
+    expect(local.data[CACHE_KEY]).toBeNull();
+    expect(local.data[CACHE_KEY_V1]).toBeNull();
+    expect(await getProfile()).toEqual(cloneEmptyProfile());
   });
 
   it("protects another tab's edits from a stale delete, including while locked", async () => {
@@ -271,6 +282,35 @@ describe("profile editor", () => {
     profile.contact.phones[1]!.number = "2025550198";
     profile.addresses[1]!.city = "Updated City";
     expect(await getProfile()).toEqual(profile);
+  });
+
+  it("forgets the previous profile's saved matches only when the import is committed", async () => {
+    const matches = [{ profileKey: "contact.emails[0].value" }];
+    await saveProfile(QA_PROFILE);
+    local.data[CACHE_KEY] = matches;
+    local.data[CACHE_KEY_V1] = matches;
+    await openEditor();
+    enter("Given name", "Edit");
+    await submit();
+    expect(local.data[CACHE_KEY]).toBe(matches);
+
+    const replacement = cloneEmptyProfile();
+    replacement.contact.emails[0]!.value = "other@example.invalid";
+    await importProfile(replacement);
+    expect(document.body.textContent).toContain("clears saved matches");
+    expect(local.data[CACHE_KEY]).toBe(matches);
+    local.set.mockRejectedValueOnce(new Error("quota"));
+    await submit();
+    expect(local.data[CACHE_KEY]).toBe(matches);
+    expect((await getProfile())?.identity.givenName).toBe("Edit");
+
+    enter("Given name", "Taylor");
+    expect(document.body.textContent).toContain("clears saved matches");
+    await submit();
+    expect(document.body.textContent).not.toContain("clears saved matches");
+    expect((await getProfile())?.contact.emails).toEqual(replacement.contact.emails);
+    expect(local.data[CACHE_KEY]).toBeUndefined();
+    expect(local.data[CACHE_KEY_V1]).toBeUndefined();
   });
 
   it("shows unrecognised dates for repair instead of silently offering hidden values", async () => {

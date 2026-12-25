@@ -43,6 +43,7 @@ export function ProfileEditor() {
   const [customJson, setCustomJson] = useState("[]");
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [imported, setImported] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -56,8 +57,9 @@ export function ProfileEditor() {
     setConfirmation("");
   };
 
-  const replaceDraft = (next: Profile) => {
+  const replaceDraft = (next: Profile, source: "profile" | "import" = "profile") => {
     setProfile(next);
+    setImported(source === "import");
     setExpanded(expandedSections(next));
     setCustomJson(JSON.stringify(next.custom, null, 2));
     setError("");
@@ -125,7 +127,7 @@ export function ProfileEditor() {
   };
 
   const persist = async () => {
-    if (busy || saving.current) return;
+    if (busy || saving.current || !original) return;
     const next = draft();
     if (!next) return;
     const changingPassphrase = !savedEncrypted || passphrase !== "" || confirmation !== "";
@@ -139,7 +141,9 @@ export function ProfileEditor() {
     saving.current = true;
     setError("");
     try {
-      const { status, ...revision } = await saveProfile(next, settings, passphrase, original);
+      const { status, ...revision } = await saveProfile(next, settings, passphrase, {
+        expected: original, resetMatches: imported
+      });
       if (request !== generation.current) return;
       if (status === "changed") {
         setError("Another tab changed your profile. Export your edits before reloading this page.");
@@ -240,7 +244,7 @@ export function ProfileEditor() {
       const next = parseProfile(JSON.parse(await file.text()));
       if (request !== generation.current) return;
       if (dirty && !window.confirm("Replace your unsaved edits with the imported profile?")) return;
-      replaceDraft(next);
+      replaceDraft(next, "import");
       setDirty(true);
       setStatus("Imported. Review your details and choose Save to keep them.");
     } catch {
@@ -297,9 +301,11 @@ export function ProfileEditor() {
         <header class="topbar">
           <div>
             <h1>FormPilot Profile</h1>
-            <p role="status">{status || (hasProfile
-              ? "Choose Save to keep your edits on this device."
-              : "Start with a name or email. All fields are optional.")}</p>
+            <p role="status">{imported && hasProfile
+              ? "Review this import. Saving replaces your profile and clears saved matches."
+              : status || (hasProfile
+                ? "Choose Save to keep your edits on this device."
+                : "Start with a name or email. All fields are optional.")}</p>
             {error && <p role="alert">{error}</p>}
           </div>
           <div class="actions">

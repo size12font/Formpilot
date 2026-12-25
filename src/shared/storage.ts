@@ -131,7 +131,7 @@ export function saveProfile(
   profile: Profile,
   settings?: Settings,
   newPassphrase?: string,
-  expected?: ProfileSnapshot
+  { expected, resetMatches }: { expected?: ProfileSnapshot; resetMatches?: boolean } = {}
 ): Promise<{ status: "saved" | "locked" | "session-error" | "changed"; encryptedVersion?: string }> {
   return withProfileLock(async () => {
     const next = parseProfile(profile);
@@ -157,14 +157,18 @@ export function saveProfile(
       throw new Error("Enter a passphrase to encrypt the profile.");
     }
     const encrypted = target.encryptionEnabled ? await encryptJson(next, passphrase!) : null;
-    // The new representation, settings and removal of old personal data are
-    // one write. A failed cleanup can leave a null key, never a plaintext copy.
+    // An imported profile can assign existing keys to a different person's
+    // details. Clear those matches in the same write as the replacement.
+    // Failed cleanup can leave null keys, never the previous records.
     await chrome.storage.local.set({
       [SETTINGS_KEY]: target,
       [PROFILE_KEY]: encrypted ? null : next,
-      [ENCRYPTED_PROFILE_KEY]: encrypted
+      [ENCRYPTED_PROFILE_KEY]: encrypted,
+      ...(resetMatches && { [CACHE_KEY]: null, [CACHE_KEY_V1]: null })
     });
-    await chrome.storage.local.remove(encrypted ? PROFILE_KEY : ENCRYPTED_PROFILE_KEY).catch(() => {});
+    const obsolete = [encrypted ? PROFILE_KEY : ENCRYPTED_PROFILE_KEY];
+    if (resetMatches) obsolete.push(CACHE_KEY, CACHE_KEY_V1);
+    await chrome.storage.local.remove(obsolete).catch(() => {});
     if (encrypted) {
       try {
         await chrome.storage.session.set({ [SESSION_PASSPHRASE_KEY]: passphrase });
