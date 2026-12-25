@@ -142,18 +142,36 @@ describe("frame coordinator", () => {
       .toEqual(new Set(["top-document"]));
   });
 
+  it("does not let a late retry overwrite the next preview's field references", async () => {
+    const send = vi.mocked(chrome.tabs.sendMessage);
+    send.mockImplementationOnce(async () => ({
+      fields: [], layout: top, url: "https://example.test/", pageLang: "en", pageTitle: "Late"
+    }));
+    await extractAllFrames(7, "old", () => send.mock.calls.length === 0);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects child frames if the parent returns malformed data", async () => {
+    const send = vi.mocked(chrome.tabs.sendMessage);
+    send.mockImplementationOnce(async () => ({
+      fields: [null], layout: top, url: "https://example.test/", pageLang: "en", pageTitle: "Broken"
+    }));
+    // No confirmed top document means no safe path to any child.
+    expect(await extractAllFrames(7, "bad-response")).toEqual([]);
+  });
+
   it("retries a late-loading document before classifying it empty", async () => {
     const sendMessage = chrome.tabs.sendMessage as ReturnType<typeof vi.fn>;
     sendMessage.mockReset();
     sendMessage
-      .mockResolvedValueOnce({ fields: [], url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
-      .mockResolvedValueOnce({ fields: [], url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
+      .mockResolvedValueOnce({ fields: [], layout: top, url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
+      .mockResolvedValueOnce({ fields: [], layout: top, url: "https://example.test/", pageLang: "en", pageTitle: "Late" })
       .mockResolvedValueOnce({
-        layout: top, fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
+        layout: top, fields: [{ frameId: 0, id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
         url: "https://example.test/", pageLang: "en", pageTitle: "Late"
       });
     sendMessage.mockResolvedValueOnce({
-      layout: child, fields: [{ id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
+      layout: child, fields: [{ frameId: 3, id: "email", tag: "input", label: "Email", nearbyText: "", sectionHeading: null, bbox: { x: 0, y: 0, w: 100, h: 20 } }],
       url: "https://example.test/", pageLang: "en", pageTitle: "Late"
     });
     await expect(extractAllFrames(7, "late-request")).resolves.toHaveLength(2);

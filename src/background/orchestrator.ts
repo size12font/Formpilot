@@ -124,7 +124,8 @@ async function handleFillRequest(
       return unavailable("Open Settings to add or unlock your profile.", "no-profile");
     }
     if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
-    const extractions = await extractAllFrames(tabId, id);
+    const extractions = await extractAllFrames(tabId, id, () => pending.get(tabId) === id);
+    if (pending.get(tabId) !== id) return unavailable("Preview replaced. Try again.");
     const top = extractions.find((extraction) => extraction.frame.isTop);
     if (!top) return unavailable("Open a web page with a form and try again.");
     const fields = extractions.flatMap((extraction) => extraction.fields);
@@ -419,9 +420,7 @@ export function setupBackground(): void {
     if (message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
         message.kind === "RECOMPUTE_ENTRY" || message.kind === "HIGHLIGHT_REQUEST" ||
         message.kind === "CANCEL_REQUEST") {
-      const requestId = message.requestId;
-      if (!requestId) return false;
-      void handlePreviewMessage({ ...message, requestId }, sender).catch(() => null).then(sendResponse);
+      void handlePreviewMessage(message, sender).catch(() => null).then(sendResponse);
       return true;
     }
     return false;

@@ -4,7 +4,7 @@ import { frameLayout } from "./frameLayout";
 import { highlightField } from "./highlight";
 import { dismissPreview, showPreviewOverlay } from "./overlay";
 import { verifyEntriesLifecycle } from "./verifier";
-import { fieldsResponse, parseMessage, type Msg } from "../shared/messages";
+import { parseMessage, type Msg } from "../shared/messages";
 import type {
   FillPlanEntry,
   MappingCorrection,
@@ -65,7 +65,6 @@ function showRemotePreview({ requestId, plan, profileFields, expiresAt }: Extrac
       const response = await chrome.runtime.sendMessage({
         kind: "SAVE_MAPPING",
         requestId,
-        signature: plan.signature,
         corrections
       });
       if (!response?.ok) throw new Error("Could not save corrections");
@@ -116,12 +115,10 @@ export function setupContentScript(): void {
     if (message.kind === "EXTRACT_FRAME") {
       extractedFor = message.requestId;
       sendResponse({
-        ...fieldsResponse(
-          extractFields(message.frame),
-          window.location.href,
-          document.documentElement.lang || navigator.language || "en",
-          document.title
-        ),
+        fields: extractFields(message.frame),
+        url: window.location.href,
+        pageLang: document.documentElement.lang || navigator.language || "en",
+        pageTitle: document.title,
         layout: frameLayout()
       });
       return false;

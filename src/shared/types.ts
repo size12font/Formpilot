@@ -253,7 +253,6 @@ export interface MappingCorrection {
   fieldId: string;
   profileKey: string;
   transform: TransformName;
-  valueOverride?: string | undefined;
 }
 
 export interface CachedMapping {

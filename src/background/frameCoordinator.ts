@@ -1,3 +1,4 @@
+import { FrameExtractionSchema, FrameLayoutSchema } from "../shared/messages";
 import type { ExtractFieldsResponse, FieldDescriptor, FrameLayout, FrameRef } from "../shared/types";
 
 const registeredFrames = new Map<number, Map<string, FrameRef>>();
@@ -77,7 +78,7 @@ async function topFrameCount(tabId: number): Promise<number> {
     const result = await Promise.race([
       chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
-        func: () => document.querySelectorAll("iframe, frame").length
+        func: () => window.length
       }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("frame count timeout")), 1_000))
     ]);
@@ -127,12 +128,11 @@ export async function extractFrame(
   requestId: string,
   frame: FrameRef
 ): Promise<FrameExtraction> {
-  const response = (await chrome.tabs.sendMessage(
+  const response = FrameExtractionSchema.parse(await chrome.tabs.sendMessage(
     tabId,
     { kind: "EXTRACT_FRAME", requestId, frame },
     { documentId: frame.documentId }
-  )) as ExtractFieldsResponse & { layout: FrameLayout | null };
-  if (!response || !Array.isArray(response.fields)) throw new Error("Invalid frame extraction");
+  ));
   const fields: FieldDescriptor[] = response.fields.map((field) => ({
     ...field,
     id: `${frame.documentId}:${field.ref?.localId ?? field.id}`,
@@ -162,11 +162,13 @@ export async function extractFrame(
 async function extractFrameWhenReady(
   tabId: number,
   requestId: string,
-  frame: FrameRef
+  frame: FrameRef,
+  isCurrent: () => boolean
 ): Promise<FrameExtraction> {
   let extraction = await extractFrame(tabId, requestId, frame);
   for (let attempt = 0; attempt < 8 && extraction.fields.length === 0; attempt += 1) {
     await wait(250);
+    if (!isCurrent()) break;
     extraction = await extractFrame(tabId, requestId, frame);
   }
   return extraction;
@@ -179,10 +181,10 @@ export function visibleDocuments(
 ): Set<string> {
   const visible = new Set<string>();
   const eligiblePaths = new Set([""]);
-  const ordered = frames.filter((item) => item.layout)
-    .sort((a, b) => a.layout!.path.length - b.layout!.path.length);
+  const ordered = frames.flatMap(({ frame, layout }) => layout ? [{ frame, layout }] : [])
+    .sort((a, b) => a.layout.path.length - b.layout.path.length);
   for (const { frame, layout } of ordered) {
-    if (!layout || frame.isTop !== (layout.path.length === 0)) continue;
+    if (frame.isTop !== (layout.path.length === 0)) continue;
     const path = layout.path.join("/");
     if (!eligiblePaths.has(path)) continue;
     visible.add(frame.documentId);
@@ -199,18 +201,20 @@ export async function embeddedDocumentVisible(tabId: number, topId: string, targ
   const layouts = await Promise.all(frames.map(async (frame) => ({
     frame,
     layout: await sendToDocument<FrameLayout>(tabId, frame.documentId, { kind: "FRAME_LAYOUT" })
-      .catch(() => null)
+      .then((value) => FrameLayoutSchema.parse(value)).catch(() => null)
   })));
   return visibleDocuments(layouts).has(targetId);
 }
 
 export async function extractAllFrames(
   tabId: number,
-  requestId: string
+  requestId: string,
+  isCurrent: () => boolean = () => true
 ): Promise<FrameExtraction[]> {
   const frames = await ensureFrameContexts(tabId);
+  if (!isCurrent()) return [];
   const results = await Promise.allSettled(
-    frames.map((frame) => extractFrameWhenReady(tabId, requestId, frame))
+    frames.map((frame) => extractFrameWhenReady(tabId, requestId, frame, isCurrent))
   );
   const extractions = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const visible = visibleDocuments(extractions);

@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { TRANSFORMS } from "./types";
-import type {
-  Availability,
-  ExtractFieldsResponse,
-  FieldDescriptor,
-  FillPlan,
-  FillDiagnostics,
-  RequestFillResponse
-} from "./types";
+import type { FillDiagnostics, RequestFillResponse } from "./types";
 
 const BboxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const FrameRefSchema = z.object({
@@ -64,7 +57,7 @@ const BlockReasonSchema = z.enum([
   "stale-document"
 ]);
 
-export const FieldDescriptorSchema = z.object({
+const FieldDescriptorSchema = z.object({
   id: z.string(),
   frameId: z.number(),
   ref: FieldRefSchema.optional(),
@@ -93,7 +86,21 @@ export const FieldDescriptorSchema = z.object({
   sectionHeading: z.string().nullable(),
   options: z.array(z.object({ value: z.string(), text: z.string() })).optional(),
   bbox: BboxSchema,
-  currentValue: z.string().optional()
+  currentValue: z.literal("prefilled").optional()
+});
+
+const FrameIndex = z.number().int().nonnegative();
+export const FrameLayoutSchema = z.object({
+  path: z.array(FrameIndex),
+  visibleChildren: z.array(FrameIndex),
+  hasChildren: z.boolean()
+});
+export const FrameExtractionSchema = z.object({
+  fields: z.array(FieldDescriptorSchema),
+  layout: FrameLayoutSchema.nullable(),
+  url: z.string().url(),
+  pageLang: z.string(),
+  pageTitle: z.string()
 });
 
 const TransformSchema = z.enum(TRANSFORMS);
@@ -131,8 +138,7 @@ export const FillPlanSchema = z.object({
 const MappingCorrectionSchema = z.object({
   fieldId: z.string(),
   profileKey: z.string(),
-  transform: TransformSchema,
-  valueOverride: z.string().optional()
+  transform: TransformSchema
 });
 const SelectionSchema = z.object({
   fieldId: z.string(),
@@ -146,22 +152,6 @@ export const MessageSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("FRAME_LAYOUT") }),
   z.object({ kind: z.literal("FRAME_READY") }),
   z.object({ kind: z.literal("EXTRACT_FRAME"), requestId: z.string(), frame: FrameRefSchema }),
-  z.object({
-    kind: z.literal("FIELDS"),
-    fields: z.array(FieldDescriptorSchema),
-    url: z.string(),
-    pageLang: z.string(),
-    pageTitle: z.string()
-  }),
-  z.object({
-    kind: z.literal("FRAME_FIELDS"),
-    requestId: z.string(),
-    frame: FrameRefSchema,
-    fields: z.array(FieldDescriptorSchema),
-    url: z.string(),
-    pageLang: z.string(),
-    pageTitle: z.string()
-  }),
   z.object({ kind: z.literal("REQUEST_FILL"), tabId: z.number().optional() }),
   z.object({
     kind: z.literal("SHOW_PREVIEW"),
@@ -185,8 +175,7 @@ export const MessageSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("SAVE_MAPPING"),
-    requestId: z.string().optional(),
-    signature: z.string(),
+    requestId: z.string(),
     corrections: z.array(MappingCorrectionSchema)
   }),
   z.object({
@@ -196,12 +185,7 @@ export const MessageSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("HIGHLIGHT_REQUEST"), requestId: z.string(), fieldId: z.string().nullable() }),
   z.object({ kind: z.literal("HIGHLIGHT_FIELD"), requestId: z.string(), fieldId: z.string().nullable() }),
-  z.object({ kind: z.literal("CANCEL_REQUEST"), requestId: z.string() }),
-  z.object({
-    kind: z.literal("MODEL_STATUS"),
-    status: z.enum(["available", "downloadable", "downloading", "unavailable"]),
-    progress: z.number().optional()
-  })
+  z.object({ kind: z.literal("CANCEL_REQUEST"), requestId: z.string() })
 ]);
 
 export type Msg = z.infer<typeof MessageSchema>;
@@ -209,15 +193,6 @@ export type Msg = z.infer<typeof MessageSchema>;
 export function parseMessage(input: unknown): Msg | null {
   const result = MessageSchema.safeParse(input);
   return result.success ? result.data : null;
-}
-
-export function fieldsResponse(
-  fields: FieldDescriptor[],
-  url: string,
-  pageLang: string,
-  pageTitle: string
-): ExtractFieldsResponse {
-  return { fields, url, pageLang, pageTitle };
 }
 
 export function requestFillResponse(
@@ -232,13 +207,4 @@ export function requestFillResponse(
   if (requestId !== undefined) response.requestId = requestId;
   if (diagnostics !== undefined) response.diagnostics = diagnostics;
   return response;
-}
-
-export function modelStatus(status: Availability, progress?: number): Msg {
-  return { kind: "MODEL_STATUS", status, ...(progress !== undefined ? { progress } : {}) };
-}
-
-export function asFillPlan(value: unknown): FillPlan | null {
-  const result = FillPlanSchema.safeParse(value);
-  return result.success ? (result.data as FillPlan) : null;
 }
