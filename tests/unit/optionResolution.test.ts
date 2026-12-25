@@ -31,6 +31,38 @@ describe("option resolution", () => {
     expect(result.selectedOptionValue).toBeUndefined();
   });
 
+  it("requires the country name and submitted country code to agree", () => {
+    for (const option of [{ value: "CA", text: "United States" }, { value: "US", text: "Canada" }]) {
+      const result = recomputePlanEntry({ ...select, options: [option] }, QA_PROFILE, "en", {
+        profileKey: "addresses[0].country", transform: "select:match-option"
+      });
+      expect(result.status).toBe("unresolved-option");
+      expect(result.selectedOptionValue).toBeUndefined();
+    }
+  });
+
+  it("matches visible birthday labels even for zero-based and padded option values", () => {
+    const correction = { profileKey: "identity.dateOfBirth", transform: "date:split-month" } as const;
+    for (const text of ["April", "abril", "04"]) {
+      const options = [{ value: "3", text }, { value: "4", text: "May" }];
+      expect(recomputePlanEntry({ ...select, options }, QA_PROFILE, "pt-PT", correction))
+        .toMatchObject({ status: "ready", value: text, selectedOptionValue: "3" });
+    }
+    const options = [{ value: "4", text: "May" }];
+    expect(recomputePlanEntry({ ...select, options }, QA_PROFILE, "unknown_language", correction))
+      .toMatchObject({ status: "unresolved-option" });
+  });
+
+  it("distinguishes punctuation that changes a custom choice", () => {
+    const profile = structuredClone(QA_PROFILE);
+    profile.custom[0]!.value = "C++";
+    const options = [{ text: "C#", value: "cs" }];
+    expect(recomputePlanEntry({ ...select, options }, profile, "en", {
+      profileKey: "custom.department", transform: "none"
+    })).toMatchObject({ status: "unresolved-option" });
+    expect(bestFuzzyOption("C++", options, 1)).toBeNull();
+  });
+
   it("uses the same option for preview and fill when a model suggests a different value", async () => {
     vi.stubGlobal("LanguageModel", {
       availability: async () => "available",

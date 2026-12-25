@@ -104,6 +104,31 @@ function initials(value: string): string {
     .join("");
 }
 
+function dateOptionLabels(value: string, transform: TransformName, pageLang: string): string[] {
+  const labels = [value, value.padStart(2, "0")];
+  if (transform !== "date:split-month") return labels;
+  const month = new Date(Date.UTC(2000, Number(value) - 1, 1));
+  for (const locale of new Set(["en", pageLang])) {
+    try {
+      for (const style of ["long", "short"] as const) {
+        labels.push(month.toLocaleString(locale, { month: style, timeZone: "UTC", calendar: "gregory" }));
+      }
+    } catch {
+      // A page may declare an invalid locale. Numeric and English labels still work.
+    }
+  }
+  return labels;
+}
+
+function consistentCountry(value: string, option: { text: string; value: string }): boolean {
+  const country = countryIso2(value);
+  // Opaque option IDs are common, but a known, contradictory country is unsafe.
+  return !country || [option.text, option.value].every((part) => {
+    const code = countryIso2(part);
+    return !code || code === country;
+  });
+}
+
 export function transformProfileValue(
   profile: Profile,
   profileKey: string,
@@ -127,17 +152,21 @@ export function transformProfileValue(
       .join(" ");
   }
 
-  if (field?.options) {
-    // The visible label and the value written must describe the same unique option.
-    const targets = /\.(country|passportIssuingCountry|nationality)$/.test(profileKey)
-      ? countryCandidates(raw, pageLang)
-      : [value];
+  if (field?.options && value) {
+    const country = /\.(country|passportIssuingCountry|nationality)$/.test(profileKey);
+    const splitDate = transform.startsWith("date:split-");
+    const targets = country ? countryCandidates(raw, pageLang)
+      : splitDate ? dateOptionLabels(value, transform, pageLang) : [value];
     const aliases = new Set(targets.map(normalizeText).filter(Boolean));
+    // A month option may have a zero-based value. Match the displayed date
+    // rather than the site's internal numbering (e.g. April might be "3").
     const matches = field.options.filter((option) =>
-      aliases.has(normalizeText(option.text)) || aliases.has(normalizeText(option.value))
+      aliases.has(normalizeText(option.text)) || (!splitDate && aliases.has(normalizeText(option.value)))
     );
     const match = matches[0];
-    if (match && matches.length === 1 && field.options.filter((option) => option.value === match.value).length === 1) {
+    if (match && matches.length === 1 &&
+        field.options.filter((option) => option.value === match.value).length === 1 &&
+        (!country || consistentCountry(raw, match))) {
       selectedOptionValue = match.value;
       value = match.text || match.value;
     }
