@@ -13,8 +13,15 @@ import type {
   TransformName
 } from "../shared/types";
 
-const DATE_DMY = /\b(dd[./-]?mm|tt[./-]?mm)\b/i;
-const DATE_MDY = /\bmm[./-]?dd\b/i;
+const DATE_HINTS = new Map<string, TransformName>([
+  ["yyyymmdd", "date:YYYY-MM-DD"],
+  ["ddmmyyyy", "date:DD/MM/YYYY"],
+  ["ttmmjjjj", "date:DD/MM/YYYY"],
+  ["mmddyyyy", "date:MM/DD/YYYY"],
+  ["day", "date:split-day"], ["dd", "date:split-day"], ["tt", "date:split-day"],
+  ["month", "date:split-month"], ["mm", "date:split-month"],
+  ["year", "date:split-year"], ["yyyy", "date:split-year"], ["jjjj", "date:split-year"]
+]);
 const PHONE_NATIONAL_PART_TRANSFORMS = [
   "phone:national-part-1",
   "phone:national-part-2",
@@ -50,22 +57,21 @@ function includesAny(text: string, ...terms: string[]): boolean {
   return terms.some((term) => text.includes(term));
 }
 
-function dateTransform(field: FieldDescriptor): TransformName {
-  const text = [field.placeholder, field.label].join(" ");
-  if (field.type === "date" || /\byyyy[./-]?mm[./-]?dd\b/i.test(text)) return "date:YYYY-MM-DD";
-  if (DATE_DMY.test(text)) return "date:DD/MM/YYYY";
-  if (DATE_MDY.test(text)) return "date:MM/DD/YYYY";
-  return "date:YYYY-MM-DD";
-}
-
-function dateParts(hints: string[]): Set<TransformName> {
-  const parts = new Set<TransformName>();
-  for (const text of hints) {
-    if (/\bday\b|^dd[ *:]*$/.test(text)) parts.add("date:split-day");
-    if (/\bmonth\b|^mm[ *:]*$/.test(text)) parts.add("date:split-month");
-    if (/\byear\b|^yyyy[ *:]*$/.test(text)) parts.add("date:split-year");
+function dateTransform(field: FieldDescriptor, token: string): TransformName | null {
+  let requested: TransformName | undefined;
+  for (const hint of [field.label, field.placeholder, field.name, field.domId, token]) {
+    // Read a whole mask before interpreting its parts. MM/YYYY, for example,
+    // cannot be satisfied by either a single month or a full birthday.
+    const text = normalizedText(hint).replace(/ ?[./] ?/g, " ");
+    const masks = text.match(/\b(?:day|month|year|(?:dd|tt|mm|yy|jj)(?: ?(?:dd|tt|mm|yy|jj)){0,3})\b/g);
+    for (const mask of masks ?? []) {
+      const transform = DATE_HINTS.get(mask.replaceAll(" ", ""));
+      if (!transform || (requested && requested !== transform)) return null;
+      requested = transform;
+    }
   }
-  return parts;
+  if (field.type === "date") return requested?.startsWith("date:split-") ? null : "date:YYYY-MM-DD";
+  return requested ?? "date:YYYY-MM-DD";
 }
 
 function profileIndex(profileKey: string, prefix: string): number | null {
@@ -246,10 +252,10 @@ function candidateFromAutocomplete(field: FieldDescriptor, token: string): Mappi
     organization: { key: "work.company" },
     "organization-title": { key: "work.jobTitle" },
     url: { key: "work.website" },
-    bday: { key: "identity.dateOfBirth", transform: dateTransform(field) },
-    "bday-day": { key: "identity.dateOfBirth", transform: "date:split-day" },
-    "bday-month": { key: "identity.dateOfBirth", transform: "date:split-month" },
-    "bday-year": { key: "identity.dateOfBirth", transform: "date:split-year" },
+    bday: { key: "identity.dateOfBirth" },
+    "bday-day": { key: "identity.dateOfBirth" },
+    "bday-month": { key: "identity.dateOfBirth" },
+    "bday-year": { key: "identity.dateOfBirth" },
     sex: { key: "identity.gender" },
     "street-address": { key: "addresses.street" },
     "address-line1": { key: "addresses.street" },
@@ -338,10 +344,8 @@ function candidateForField(
   if (profileKey === "identity.dateOfBirth" || profileKey === "identity.placeOfBirth") {
     if (!autocomplete && (field.inferredLabel || !visible)) return skip;
     if (profileKey === "identity.dateOfBirth") {
-      const parts = dateParts([...visibleText, normalizedText(token)]);
-      const [part] = parts;
-      if (parts.size > 1 || (part && field.type === "date")) return skip;
-      if (part) return { ...match, profileKey, transform: part };
+      const transform = dateTransform(field, token);
+      return transform ? { ...match, profileKey, transform } : skip;
     }
   }
   // An adjacent label or a question about a document is not a request for
@@ -398,7 +402,6 @@ function candidateFromText(field: FieldDescriptor, text: string): MappingCandida
     confidence = 0.9;
   } else if (has(text, /\b((?:date|day|month|year) of birth|birth (?:date|month|year|day)|birthdate|birthday|dob|geboren|geburtsdatum|data di nascita|data de nascimento|fecha de nacimiento|date de naissance)\b/)) {
     key = "identity.dateOfBirth";
-    transform = dateTransform(field);
     confidence = 0.9;
   } else if (has(text, /\b(gender|sex|geschlecht|genere)\b/)) {
     key = "identity.gender";

@@ -253,12 +253,40 @@ describe("deterministic field matching", () => {
     expect(result[1]?.selectedOptionValue).toBe("3");
   });
 
+  it("limits a birthday to the part requested in a label or field identifier", async () => {
+    const result = await entries([
+      { label: "DOB (DD)" },
+      { label: "Date of birth (MM)" },
+      { label: "Date of birth: YYYY" },
+      { label: "Date of birth", name: "birthMonth" },
+      { label: "Date of birth", domId: "dob_year" },
+      { label: "Birthday", placeholder: "MM (required)" }
+    ]);
+    expect(result.map((row) => row.value)).toEqual(["15", "4", "1990", "4", "1990", "4"]);
+  });
+
+  it("keeps partial and contradictory birthday masks manual", async () => {
+    const result = await entries([
+      { label: "DOB", placeholder: "MM/YYYY" },
+      { label: "DOB (DD/MM)" },
+      { label: "DOB", placeholder: "MMYYYY" },
+      { label: "Date of birth (YY)" },
+      { label: "Birth month", placeholder: "MM/DD/YYYY" },
+      { label: "DOB (YYYY-MM-DD)", autocomplete: "bday-year" },
+      { label: "DOB (MM/DD/YYYY)", placeholder: "DD/MM/YYYY" },
+      { label: "DOB (MM)", type: "date" }
+    ]);
+    expect(result.every((row) => row.status === "low-confidence" && row.value === "")).toBe(true);
+  });
+
   it("reads the full date hint before matching a month and day", async () => {
     const result = await entries([
       { autocomplete: "bday", placeholder: "YYYY-MM-DD" },
-      { autocomplete: "bday", placeholder: "MM/DD/YYYY" }
+      { autocomplete: "bday", placeholder: "MM/DD/YYYY" },
+      { label: "DOB (DD/MM/YYYY)" },
+      { label: "Birthday", type: "date", placeholder: "DD/MM/YYYY" }
     ]);
-    expect(result.map((entry) => entry.value)).toEqual(["1990-04-15", "04/15/1990"]);
+    expect(result.map((entry) => entry.value)).toEqual(["1990-04-15", "04/15/1990", "15/04/1990", "1990-04-15"]);
   });
 
   it("does not roll invalid dates forward", async () => {
