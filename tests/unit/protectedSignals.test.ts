@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { recomputePlanEntry } from "@/background/mappingEngine";
 import { QA_PROFILE } from "@/shared/qaProfile";
-import { safetyDecision } from "@/shared/safety";
+import { protectedTextReason, safetyDecision } from "@/shared/safety";
 import type { FieldDescriptor } from "@/shared/types";
 
 const contact: FieldDescriptor = {
@@ -14,13 +14,23 @@ describe("protected field signals", () => {
   it.each([
     { autocomplete: "section-checkout billing CC-NAME" },
     { autocomplete: "section-checkout cc-exp-month" },
+    { autocomplete: "section-checkout transaction-amount" },
+    { autocomplete: "transaction-currency" },
     { name: "creditCardNumber" },
+    { name: "creditcardnumber" },
     { name: "bank_account_number" },
+    { name: "bankaccountnumber" },
     { domId: "checkout-cvv_code" },
     { name: "accountRoutingNumber" },
     { name: "user_password" },
     { name: "oneTimeCode" },
+    { name: "onetimecode" },
     { name: "otpCode" },
+    { name: "otpcode" },
+    { name: "twoFactorCode" },
+    { name: "emailRecoveryCode" },
+    { name: "g-recaptcha-response" },
+    { name: "hCaptcha" },
     { name: "verification_code" },
     { label: "Name on card" },
     { label: "Cardholder name" },
@@ -63,5 +73,30 @@ describe("protected field signals", () => {
   it("does not treat billing addresses as card numbers", () => {
     expect(safetyDecision({ ...contact, autocomplete: "section-order billing given-name" }))
       .toEqual({ action: "allow" });
+  });
+
+  it("keeps instructions private while preserving the reason a field is protected", () => {
+    for (const text of ["Leave this blank", "Password", "Accept terms", "Receive newsletter"]) {
+      const reason = protectedTextReason(text);
+      expect(reason).toBeDefined();
+      expect(safetyDecision({ ...contact, safetySignals: ["visible", reason!] }))
+        .toEqual({ action: "block", reason });
+    }
+    expect(protectedTextReason("Name as shown on your passport")).toBeUndefined();
+    expect(safetyDecision({ ...contact, safetySignals: ["unexpected"] }))
+      .toEqual({ action: "block", reason: "hidden" });
+  });
+
+  it("blocks consent hidden in a later choice even after a manual match", () => {
+    for (const option of [
+      { text: "I accept the terms", value: "yes" },
+      { text: "Yes", value: "privacyConsent" }
+    ]) {
+      const result = recomputePlanEntry({
+        ...contact, type: "radio", controlKind: "radio-group", label: "No",
+        options: [{ text: "No", value: "no" }, option]
+      }, QA_PROFILE, "en", { profileKey: "custom.department", transform: "none" });
+      expect(result).toMatchObject({ status: "blocked", blockReason: "consent", value: "" });
+    }
   });
 });

@@ -1,17 +1,17 @@
 import type { FieldDescriptor, SensitiveSemanticType } from "./types";
 
 const SENSITIVE_PATTERNS: Array<[SensitiveSemanticType, RegExp]> = [
-  ["card_number", /\b((?:card|credit|debit|cc) ?(?:number|num|no|name)|(?:credit|debit) card|card ?holder|name (?:as it appears )?on (?:(?:the|your) )?card|n[uú]mero (?:do cart[aã]o|de tarjeta))\b/i],
+  ["card_number", /\b((?:(?:credit|debit) ?)?card ?(?:number|num|no|name|holder)|(?:credit|debit|cc) ?(?:number|num|no|name)|(?:credit|debit) ?card|name (?:as it appears )?on (?:(?:the|your) )?card|n[uú]mero (?:do cart[aã]o|de tarjeta))\b/i],
   ["card_expiry", /\b(expiry|expiration|cc exp|valid thru|valid until|mm\s*\/\s*yy)\b/i],
-  ["card_cvc", /\b(cvc2?|cvv2?|csc|security code|card code)\b/i],
+  ["card_cvc", /\b(cvc2?|cvv2?|csc|security ?code|card code)\b/i],
   ["iban", /\biban\b/i],
-  ["account_number", /\b((?:account|acct) ?(?:number|no)|bank account|account holder)\b/i],
+  ["account_number", /\b((?:bank ?)?(?:account|acct) ?(?:number|num|no|holder)|bank ?account)\b/i],
   ["routing_number", /\b(routing ?(?:number|no)|sort code|aba|swift code|bic)\b/i],
   ["password", /\b(pass ?word|pass ?code|pin)\b/i],
-  ["otp", /\b(otp\d*|one ?time|(?:verification|confirmation|authentication|sms) code|2 ?fa|mfa|c[oó]digo de (?:verifica[cç][aã]o|verificaci[oó]n))\b/i]
+  ["otp", /\b(otp(?: ?code)?\d*|one ?time(?: ?(?:code|passcode|password))?|(?:verification|confirmation|authentication|auth|sms|recovery|backup) ?code|(?:two|2) ?factor|2 ?fa|mfa|c[oó]digo de (?:verifica[cç][aã]o|verificaci[oó]n))\b/i]
 ];
 
-type Signals = Pick<
+export type Signals = Pick<
   FieldDescriptor,
   "type" | "name" | "domId" | "autocomplete" | "placeholder" | "label" | "nearbyText"
 > & Partial<Pick<FieldDescriptor, "sectionHeading">>;
@@ -49,6 +49,6 @@ export function sensitiveSemanticType(field: Signals): SensitiveSemanticType | n
   return null;
 }
 
-export function isSensitiveField(field: FieldDescriptor): boolean {
+export function isSensitiveField(field: Signals): boolean {
   return sensitiveSemanticType(field) !== null;
 }
