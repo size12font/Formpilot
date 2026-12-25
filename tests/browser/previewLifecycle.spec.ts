@@ -227,3 +227,35 @@ test("keeps the preview usable inside a native modal and excludes inert forms", 
   await expect(page.locator("dialog")).toBeVisible();
   await expect.poll(() => requestCount(popup)).toBe(0);
 });
+
+test("stops when an iframe hides itself halfway through a fill", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<iframe src="/fixtures/frames/child.html"></iframe>';
+  });
+  const child = page.frameLocator("iframe");
+  await child.locator("#child-email").evaluate((email) => {
+    const next = document.createElement("input");
+    next.autocomplete = "given-name";
+    next.setAttribute("aria-label", "First name");
+    email.after(next);
+    email.addEventListener("input", () => { (window.frameElement as HTMLElement).style.transform = "scale(.001)"; });
+  });
+  await preview(page, extensionId, tabId);
+  await fill(page, 2, "Verified 1 of 2.");
+  await expect(child.locator("#child-email")).toHaveValue("avery.example@example.com");
+  await expect(child.locator("[autocomplete=given-name]")).toHaveValue("");
+});
+
+test("retires the preview when a framework removes the dialog", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget(base + "plain/contact.html");
+  await page.evaluate(() => {
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML = '<label>Email<input type="email"></label>';
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  const popup = await preview(page, extensionId, tabId);
+  await page.locator("dialog").evaluate((dialog) => dialog.remove());
+  await expect.poll(() => requestCount(popup)).toBe(0);
+});

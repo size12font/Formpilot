@@ -357,7 +357,16 @@ export function mountOverlay(props: OverlayProps): void {
   } else {
     document.documentElement.append(host);
   }
+  // A framework can remove a dialog or the preview without a close event.
+  // Watch only this chain of parents, not every mutation on the page.
+  const observer = new MutationObserver(() => {
+    if (!host.isConnected || (modal && !modal.contains(host))) closeOverlay();
+  });
+  for (let node: Node | null = host; node; node = node instanceof ShadowRoot ? node.host : node.parentNode) {
+    if (node.parentNode) observer.observe(node.parentNode, { childList: true });
+  }
   cleanup = () => {
+    observer.disconnect();
     cleanup = undefined;
     modal?.removeEventListener("close", closeOverlay);
     const restoreFocus = Boolean(shadow.activeElement);

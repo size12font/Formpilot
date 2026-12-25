@@ -12,6 +12,7 @@ import type { FillPlanEntry } from "../shared/types";
 
 export interface FillOptions {
   simulateTyping: boolean;
+  frameVisible?: () => Promise<boolean>;
 }
 
 function assignNativeValue(
@@ -155,9 +156,10 @@ function waitForOption(element: HTMLElement, entry: FillPlanEntry): Promise<void
   });
 }
 
-async function fillCombobox(element: HTMLElement, entry: FillPlanEntry): Promise<boolean> {
+async function fillCombobox(element: HTMLElement, entry: FillPlanEntry, options: FillOptions): Promise<boolean> {
   if (element.getAttribute("aria-expanded") !== "true") element.click();
   await waitForOption(element, entry);
+  if (options.frameVisible && !await options.frameVisible()) return false;
   if (!stillEmpty(element, entry)) return false;
   const option = choose(entry, ariaOptions(element));
   // Enter may submit the form. An unresolved menu always stays manual.
@@ -182,6 +184,7 @@ export async function fillEntry(
     status: "blocked",
     message: "The field or its options changed. Open a new preview."
   };
+  if (options.frameVisible && !await options.frameVisible()) return blocked;
   const element = resolveFieldElement(entry.fieldId);
   const descriptor = descriptorForFieldId(entry.fieldId);
   if (!(element instanceof HTMLElement) || !descriptor) return blocked;
@@ -194,7 +197,7 @@ export async function fillEntry(
 
   let filled: boolean;
   if (descriptor.controlKind === "combobox") {
-    filled = await fillCombobox(element, entry);
+    filled = await fillCombobox(element, entry, options);
   } else if (element instanceof HTMLSelectElement) {
     filled = fillSelect(element, entry);
   } else if (descriptor.controlKind === "radio-group" || descriptor.controlKind === "listbox") {

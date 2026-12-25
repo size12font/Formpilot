@@ -331,6 +331,11 @@ async function handlePreviewMessage(
   sender: chrome.runtime.MessageSender
 ): Promise<unknown> {
   const request = await getActiveRequest(message.requestId);
+  if (message.kind === "CHECK_FRAME") {
+    if (!request || sender.tab?.id !== request.tabId || !sender.documentId ||
+        !request.fields.some((field) => field.ref?.documentId === sender.documentId)) return false;
+    return embeddedDocumentVisible(request.tabId, request.topDocumentId, sender.documentId);
+  }
   const popup = __FORMPILOT_QA_PROFILE__ && sender.url?.split("?")[0] === chrome.runtime.getURL("popup.html");
   if (!request || (!popup && (sender.tab?.id !== request.tabId || sender.documentId !== request.topDocumentId))) {
     return null;
@@ -417,7 +422,7 @@ export function setupBackground(): void {
       ).catch(() => unavailable("Could not read this page. Reload it and try again.")).then(sendResponse);
       return true;
     }
-    if (message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
+    if (message.kind === "CHECK_FRAME" || message.kind === "EXECUTE_REQUEST" || message.kind === "SAVE_MAPPING" ||
         message.kind === "RECOMPUTE_ENTRY" || message.kind === "HIGHLIGHT_REQUEST" ||
         message.kind === "CANCEL_REQUEST") {
       void handlePreviewMessage(message, sender).catch(() => null).then(sendResponse);

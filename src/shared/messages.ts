@@ -150,6 +150,7 @@ const SelectionSchema = z.object({
 
 export const MessageSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("FRAME_LAYOUT") }),
+  z.object({ kind: z.literal("CHECK_FRAME"), requestId: z.string() }),
   z.object({ kind: z.literal("FRAME_READY") }),
   z.object({ kind: z.literal("EXTRACT_FRAME"), requestId: z.string(), frame: FrameRefSchema }),
   z.object({ kind: z.literal("REQUEST_FILL"), tabId: z.number().optional() }),

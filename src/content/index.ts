@@ -13,32 +13,24 @@ import type {
 
 const SETUP_KEY = "__formpilotContentReady";
 
-async function fillAndVerify(entries: FillPlanEntry[], simulateTyping: boolean): Promise<VerifyResult[]> {
-  const attempts = await fillEntries(entries, { simulateTyping });
+async function fillAndVerify({ entries, simulateTyping, requestId }: Extract<Msg, { kind: "EXECUTE_FRAME" }>) {
+  const attempts = await fillEntries(entries, {
+    simulateTyping,
+    ...(window !== window.top && {
+      frameVisible: async () => await chrome.runtime.sendMessage({ kind: "CHECK_FRAME", requestId }) === true
+    })
+  });
   const filledIds = new Set(
     attempts.filter((attempt) => attempt.status === "filled").map((attempt) => attempt.fieldId)
   );
-  const verified = await verifyEntriesLifecycle(
+  const verified = filledIds.size ? await verifyEntriesLifecycle(
     entries.filter((entry) => filledIds.has(entry.fieldId))
-  );
-  const failures: VerifyResult[] = attempts.flatMap((attempt) => {
-    if (attempt.status === "filled") return [];
-    return [
-      {
-        fieldId: attempt.fieldId,
-        status:
-          attempt.status === "blocked"
-            ? "blocked"
-            : attempt.status === "unsupported"
-              ? "unsupported"
-              : "failed",
-        expected: entries.find((entry) => entry.fieldId === attempt.fieldId)?.value ?? "",
-        actual: "",
-        ...(attempt.message ? { message: attempt.message } : {})
-      }
-    ];
-  });
-  return [...verified, ...failures];
+  ) : [];
+  // Keep page values, validation text and checkpoint details in their document.
+  const outcomes = new Map(verified.map(({ fieldId, status }) => [fieldId, status]));
+  return attempts.map(({ fieldId, status }) => ({
+    fieldId, status: status === "filled" ? outcomes.get(fieldId) ?? "failed" : status
+  }));
 }
 
 function selections(entries: FillPlanEntry[]) {
@@ -148,14 +140,12 @@ export function setupContentScript(): void {
           message.entries.map((entry) => ({
             fieldId: entry.fieldId,
             status: "failed",
-            expected: entry.value,
-            actual: "",
             message: "stale document"
           }))
         );
         return false;
       }
-      void fillAndVerify(message.entries, message.simulateTyping).catch(() => []).then(sendResponse);
+      void fillAndVerify(message).catch(() => []).then(sendResponse);
       return true;
     }
 

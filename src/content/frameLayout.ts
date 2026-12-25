@@ -27,7 +27,9 @@ export function frameLayout(): FrameLayout | null {
     for (const root of roots) {
       for (const host of root.querySelectorAll<HTMLIFrameElement>("iframe,frame")) {
         const index = childIndex(window, host.contentWindow);
-        if (index >= 0 && host.clientWidth > 1 && host.clientHeight > 1 && isVisible(host)) {
+        const rect = host.getBoundingClientRect();
+        if (index >= 0 && host.clientWidth > 1 && host.clientHeight > 1 &&
+            rect.width > 1 && rect.height > 1 && isVisible(host)) {
           visibleChildren.push(index);
         }
       }
