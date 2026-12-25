@@ -12,34 +12,34 @@
 
 </div>
 
-FormPilot reads the current page, maps your local profile to eligible fields, and shows every proposed value before filling. It is designed to save typing without turning control over to an opaque automation flow.
+FormPilot matches the fields on a web page to your local profile.
+Review the proposed values, choose what to fill and submit the form yourself.
 
 ![FormPilot previewing mapped fields beside a demo project form](docs/images/formpilot-preview.png)
 
-> **Project status:** active early preview. Install from source; FormPilot is not currently distributed through the Chrome Web Store.
+> **Early preview.** Install from source.
+> FormPilot is not currently available in the Chrome Web Store.
 
 ## What makes it different
 
-- **Preview before fill** — inspect, disable, or correct every mapped field.
-- **Local profile** — profile data stays in Chrome local storage with optional AES-GCM encryption.
-- **No cloud fallback** — uses Chrome's built-in Prompt API when available and a deterministic local mapper otherwise.
-- **Safety-aware** — skips passwords, payments, OTPs, banking details, uploads, consent controls, honeypots, and other protected fields.
-- **Preserves intent** — prefilled values are not overwritten by default.
-- **Handles real pages** — supports labels, nearby text, open shadow roots, same-origin frames, multi-form pages, and common custom controls.
-- **Verify after fill** — checks the resulting DOM value and surfaces failures instead of reporting false success.
+- Review, uncheck or correct each suggested value before filling.
+- Keep your profile in Chrome local storage with optional AES-GCM encryption.
+- Use Chrome’s on-device Prompt API when available or fall back to local matching rules.
+- Preview one form at a time, including forms inside visible frames, shadow roots and native dialogs.
+- See which values the page kept, changed or rejected.
 
 ## Install from source
 
-Requirements: Chrome 138+, Node.js 22+, and pnpm 10+.
+You need Chrome 138+, Node.js 22+ and pnpm 10+.
 
 ```bash
 git clone https://github.com/size12font/Formpilot.git
 cd Formpilot
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
 ```
 
-Then open `chrome://extensions`:
+Open `chrome://extensions` and follow these steps.
 
 1. Enable **Developer mode**.
 2. Choose **Load unpacked**.
@@ -53,7 +53,9 @@ Then open `chrome://extensions`:
 2. Open FormPilot and choose **Preview this form**, or press `Command-Shift-Y` on macOS or `Ctrl-Shift-Y` elsewhere.
 3. If the page contains several forms, check the form and any embedded site's origin in the picker.
 4. Uncheck fields to skip them or edit a proposed text value for this fill only.
-   To reuse a different profile field, choose it in the dropdown and select **Save matches**.
+   Use **Next issue** when available to jump to a field that needs attention.
+   A different dropdown choice applies once unless you choose **Save matches**.
+   You can save that choice before or after the fill.
 5. Choose **Fill** and review the verification results.
    FormPilot leaves submission to you.
    Press Escape while the preview has focus to close it.
@@ -68,7 +70,10 @@ Then open `chrome://extensions`:
 
 </details>
 
-Profiles can include identity, contact, address, document, work, and custom fields. The screenshot uses the repository's synthetic QA profile; it contains no real personal data.
+The editor starts with name and contact details.
+Expand the optional sections to add personal details, addresses, documents, work or custom fields.
+When importing JSON, review any additional contacts and addresses before saving.
+The screenshot uses the repository’s synthetic QA profile.
 
 ## Privacy and safety
 
@@ -83,15 +88,17 @@ JSON exports are readable even when the saved profile is encrypted.
 
 Preview records include proposed values in extension session storage and expire after 15 minutes.
 Closing the preview or locking the profile retires the request.
-Local matches store field fingerprints and profile keys so they can be reused without saving the filled values.
+FormPilot can remember verified suggestions and matches you save explicitly.
+It stores hashed field identifiers and profile keys locally, without saving the filled values in that cache.
 Deleting the profile also clears its settings and saved matches.
 
-The extension requests broad host access because form extraction and filling happen on the page you explicitly activate. FormPilot still applies these write boundaries:
+The extension requests broad host access so its content scripts can run in web pages and embedded forms.
+A preview starts when you use the popup, keyboard shortcut or context menu.
 
-- never submits, purchases, books, uploads, registers, or solves CAPTCHAs;
-- skips sensitive, hidden, honeypot, file, password, payment, consent, and OTP controls;
-- preserves prefilled fields;
-- previews proposed writes and verifies the result.
+- FormPilot leaves submission, purchases, bookings, uploads, registration and CAPTCHAs to you.
+- It skips protected fields such as passwords, payment and banking details, one-time codes, consent controls and hidden traps.
+- It checks for existing answers and changed controls before writing.
+- It checks the page again after filling, including a delayed check for values the page cleared or rejected.
 
 ## Architecture
 
@@ -123,24 +130,31 @@ pnpm test:browser:production
 ```
 
 The fixture command builds with a synthetic profile.
-The production check rebuilds without that fallback and tests setup, a one-time edit and deletion in a fresh Chromium profile.
+The production check rebuilds without that fallback and tests setup, one-time edits, imports and deletion in fresh Chromium profiles.
 Run the production check or `pnpm build` before loading the extension for personal use.
 
-The latest sealed real-site matrix covers **100 sites across 36 countries**: **85 pass, 15 safe partial, 0 fail, and 0 submissions**. “Safe partial” means the page was reachable but no safe actionable field remained. See the [remediation summary](qa-results/2026-07-10/remediation-summary.md) and [full QA report](qa-results/2026-07-10/in-the-wild-report.md).
+The [July 2026 report](qa-results/2026-07-10/in-the-wild-report.md) and [remediation summary](qa-results/2026-07-10/remediation-summary.md) describe an earlier build.
+The historical pass count measured attempts and cannot establish how many values stayed on the page.
+The separate public-site harness now requires a verified result for every selected field and writes a fresh report under `test-results/`.
+The local checks above use synthetic data and do not run that public-site matrix.
 
 ## Recreate README screenshots
+
+Build with the synthetic profile and start the local fixture server.
 
 ```bash
 pnpm build:qa
 node scripts/serve-fixtures.mjs --host=127.0.0.1 --port=8765
-node scripts/capture-readme-screenshots.mjs
 ```
 
-The QA build injects synthetic `Example` data only.
+In another terminal, run `node scripts/capture-readme-screenshots.mjs`.
+Stop the server and run `pnpm build` to restore the production build.
 
 ## Contributing
 
-Issues and focused pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for tests and safety expectations. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
+Issues and focused pull requests are welcome.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for tests and safety expectations.
+Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## License
 

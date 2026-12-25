@@ -2,12 +2,12 @@
 
 import { chromium } from "@playwright/test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 const extensionPath = resolve("dist/chrome-mv3");
 const outputPath = resolve("docs/images");
-const userDataDir = await mkdtemp(resolve(tmpdir(), "formpilot-readme-"));
+await mkdir("test-results", { recursive: true });
+const userDataDir = await mkdtemp(resolve("test-results", "formpilot-readme-"));
 
 await mkdir(outputPath, { recursive: true });
 
@@ -16,6 +16,7 @@ const context = await chromium.launchPersistentContext(userDataDir, {
   headless: true,
   viewport: { width: 1360, height: 900 },
   args: [
+    "--mute-audio",
     `--disable-extensions-except=${extensionPath}`,
     `--load-extension=${extensionPath}`
   ]
@@ -40,7 +41,8 @@ try {
   await popup.locator("p").filter({ hasText: "Preview ready." }).waitFor();
   await popup.close();
   await demo.locator("[data-formpilot-overlay='true']").waitFor({ state: "attached" });
-  await demo.waitForTimeout(500);
+  await demo.bringToFront();
+  await demo.evaluate(() => document.fonts.ready);
   await demo.screenshot({ path: resolve(outputPath, "formpilot-preview.png") });
 
   const options = await context.newPage();
