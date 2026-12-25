@@ -39,6 +39,16 @@ describe("protected field signals", () => {
     { name: "otp1" },
     { name: "emailOTP6" },
     { label: "Email confirmation code" },
+    { name: "verificationCode1" },
+    { name: "emailVerificationToken" },
+    { label: "Enter the code sent to your email" },
+    { label: "Code we sent to your mobile" },
+    { label: "Email sign-in code" },
+    { label: "Authenticator code" },
+    { label: "Código de acesso" },
+    { label: "Nome no cartão" },
+    { label: "Bank name" },
+    { label: "Bank branch code" },
     { label: "Código de verificação" },
     { label: "Número do cartão" },
     { name: "ccNum" },
@@ -60,6 +70,13 @@ describe("protected field signals", () => {
     [{ label: "Leave this blank" }, "honeypot"],
     [{ name: "email", label: "Leave this field empty" }, "honeypot"],
     [{ label: "Don’t fill this in" }, "honeypot"],
+    [{ label: "Keep this field empty" }, "honeypot"],
+    [{ label: "Leave this email field blank" }, "honeypot"],
+    [{ label: "Não preencha este campo" }, "honeypot"],
+    [{ label: "I agree to receive emails" }, "consent"],
+    [{ name: "emailOptIn" }, "consent"],
+    [{ label: "I accept" }, "consent"],
+    [{ label: "Subscribe to email updates" }, "marketing"],
     [{ name: "aceitoOsTermos" }, "consent"],
     [{ label: "入力しない" }, "honeypot"],
     [{ name: "privacyConsent" }, "consent"],
@@ -73,6 +90,12 @@ describe("protected field signals", () => {
   it("does not treat billing addresses as card numbers", () => {
     expect(safetyDecision({ ...contact, autocomplete: "section-order billing given-name" }))
       .toEqual({ action: "allow" });
+  });
+
+  it("keeps ordinary contact, confirmation and country code fields eligible", () => {
+    for (const label of ["Confirm email", "Country calling code", "Email for verification", "Postal code"]) {
+      expect(safetyDecision({ ...contact, label })).toEqual({ action: "allow" });
+    }
   });
 
   it("keeps instructions private while preserving the reason a field is protected", () => {

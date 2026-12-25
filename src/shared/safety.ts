@@ -5,9 +5,9 @@ import type {
   SafetyDecision
 } from "./types";
 
-const HONEYPOT = /\b(leave (?:(?:this |the )?field |this )?(?:blank|empty)|do not fill|don['’]?t fill|honey ?pot|bot ?trap|spam ?trap|gotcha|dejar en blanco|deixe em branco)\b|入力しない|입력하지 마세요|لا تملأ/i;
-const CONSENT = /\b(consent|terms(?: and conditions)?|privacy(?: policy)?|acepto|autorizo|pol[ií]tica de privacidad|datenschutz|bedingungen|consenso|termos|privacidade)\b|同意|プライバシー|개인정보|ยินยอม|ความเป็นส่วนตัว/i;
-const MARKETING = /\b(marketing|newsletter|promotional|promotions|receive (?:relevant )?content|commercial messages|publicidad|mercadotecnia|bolet[ií]n|werbung|promozion|pemasaran|quảng cáo)\b|การตลาด/i;
+const HONEYPOT = /\b((?:leave|keep) (?:(?:this |the )?(?:email |website )?field |this )?(?:blank|empty)|do not fill|don['’]?t fill|honey ?pot|bot ?trap|spam ?trap|gotcha|dejar en blanco|deixe em branco|n[aã]o preencha)\b|入力しない|입력하지 마세요|لا تملأ/i;
+const CONSENT = /\b(consent|i (?:agree|accept)|opt ?(?:in|out)|terms(?: and conditions)?|privacy(?: policy)?|acepto|autorizo|pol[ií]tica de privacidad|datenschutz|bedingungen|consenso|termos|privacidade)\b|同意|プライバシー|개인정보|ยินยอม|ความเป็นส่วนตัว/i;
+const MARKETING = /\b(marketing|newsletter|(?:un)?subscribe|promotional|promotions|receive (?:relevant )?content|commercial messages|publicidad|mercadotecnia|bolet[ií]n|werbung|promozion|pemasaran|quảng cáo)\b|การตลาด/i;
 const CHALLENGE_OR_PAYMENT = /\b((?:re ?|h ?)?captcha|transaction (?:amount|currency))\b/i;
 
 function protectedReason(field: Signals): SafetyBlockReason | undefined {
