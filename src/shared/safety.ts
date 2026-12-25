@@ -1,27 +1,13 @@
-import { isSensitiveField } from "./sensitive";
+import { isSensitiveField, signalText } from "./sensitive";
 import type {
   FieldDescriptor,
   SafetyBlockReason,
   SafetyDecision
 } from "./types";
 
-const HONEYPOT = /\b(leave (?:this )?field blank|do not fill|don'?t fill|honeypot|bot[ -]?trap|spam[ -]?trap|_gotcha|dejar en blanco|deixe em branco|入力しない|입력하지 마세요|لا تملأ)\b/i;
-const CONSENT = /\b(consent|terms(?: and conditions)?|privacy(?: policy)?|acepto|autorizo|pol[ií]tica de privacidad|datenschutz|bedingungen|consenso|termos|privacidade|同意|プライバシー|개인정보|ยินยอม|ความเป็นส่วนตัว)\b/i;
-const MARKETING = /\b(marketing|newsletter|promotional|promotions|receive (?:relevant )?content|commercial messages|publicidad|mercadotecnia|bolet[ií]n|werbung|newsletter|promozion|pemasaran|quảng cáo|การตลาด)\b/i;
-
-function fieldText(field: FieldDescriptor): string {
-  return [
-    field.name,
-    field.domId,
-    field.autocomplete,
-    field.placeholder,
-    field.label,
-    field.nearbyText,
-    field.sectionHeading
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
+const HONEYPOT = /\b(leave (?:this )?field blank|do not fill|don'?t fill|honey ?pot|bot ?trap|spam ?trap|gotcha|dejar en blanco|deixe em branco)\b|入力しない|입력하지 마세요|لا تملأ/i;
+const CONSENT = /\b(consent|terms(?: and conditions)?|privacy(?: policy)?|acepto|autorizo|pol[ií]tica de privacidad|datenschutz|bedingungen|consenso|termos|privacidade)\b|同意|プライバシー|개인정보|ยินยอม|ความเป็นส่วนตัว/i;
+const MARKETING = /\b(marketing|newsletter|promotional|promotions|receive (?:relevant )?content|commercial messages|publicidad|mercadotecnia|bolet[ií]n|werbung|promozion|pemasaran|quảng cáo)\b|การตลาด/i;
 
 function blocked(reason: SafetyBlockReason): SafetyDecision {
   return { action: "block", reason };
@@ -36,7 +22,8 @@ export function safetyDecision(
   if (field.type?.toLowerCase() === "file") return blocked("file");
   if (field.safetySignals?.some((signal) => signal !== "visible")) return blocked("hidden");
 
-  const text = fieldText(field);
+  if (field.type?.toLowerCase() === "hidden") return blocked("hidden");
+  const text = `${signalText(field)} ${field.sectionHeading ?? ""}`;
   if (HONEYPOT.test(text)) return blocked("honeypot");
   if (MARKETING.test(text)) return blocked("marketing");
   if (CONSENT.test(text)) return blocked("consent");
