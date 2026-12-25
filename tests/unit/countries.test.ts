@@ -31,5 +31,13 @@ describe("country semantics", () => {
 
   it("uses Intl for names outside the compact reviewed dictionary", () => {
     expect(countryName("TH", "th")).toBe("ประเทศไทย");
+    expect(countryIso2("Alemanha", "pt-PT")).toBe("DE");
+  });
+
+  it("tolerates invalid language attributes and inherited object properties", () => {
+    for (const lang of ["constructor", "__proto__", "pt_PT"]) {
+      expect(countryName("US", lang)).toBe("United States");
+      expect(countryIso2("United States", lang)).toBe("US");
+    }
   });
 });

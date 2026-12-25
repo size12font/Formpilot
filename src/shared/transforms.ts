@@ -1,5 +1,5 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js";
-import { countryCandidates, countryIso2, countryName } from "./countries";
+import { consistentCountry, countryCandidates, countryIso2, countryName } from "./countries";
 import { normalizeText } from "./fuzzy";
 import { getProfileValue } from "./profile";
 import type { FieldDescriptor, Profile, TransformName } from "./types";
@@ -120,15 +120,6 @@ function dateOptionLabels(value: string, transform: TransformName, pageLang: str
   return labels;
 }
 
-function consistentCountry(value: string, option: { text: string; value: string }): boolean {
-  const country = countryIso2(value);
-  // Opaque option IDs are common, but a known, contradictory country is unsafe.
-  return !country || [option.text, option.value].every((part) => {
-    const code = countryIso2(part);
-    return !code || code === country;
-  });
-}
-
 export function transformProfileValue(
   profile: Profile,
   profileKey: string,
@@ -144,7 +135,7 @@ export function transformProfileValue(
   if (transform.startsWith("phone:")) value = formatPhone(raw, transform);
   if (transform === "uppercase") value = raw.toUpperCase();
   if (transform === "name:initials") value = initials(raw);
-  if (transform === "country:iso2") value = countryIso2(raw);
+  if (transform === "country:iso2") value = countryIso2(raw, pageLang);
   if (transform === "country:name-in-page-lang") value = countryName(raw, pageLang);
   if (transform === "name:full" && profileKey === "identity.givenName" && raw) {
     value = [profile.identity.givenName, profile.identity.middleName, profile.identity.familyName]
@@ -158,15 +149,17 @@ export function transformProfileValue(
     const targets = country ? countryCandidates(raw, pageLang)
       : splitDate ? dateOptionLabels(value, transform, pageLang) : [value];
     const aliases = new Set(targets.map(normalizeText).filter(Boolean));
-    // A month option may have a zero-based value. Match the displayed date
-    // rather than the site's internal numbering (e.g. April might be "3").
+    // A month may use zero-based IDs. Gender and custom options can also
+    // have arbitrary internal keys that contradict the displayed answer.
+    const visibleOnly = splitDate || profileKey === "identity.gender" || profileKey.startsWith("custom.");
     const matches = field.options.filter((option) =>
-      aliases.has(normalizeText(option.text)) || (!splitDate && aliases.has(normalizeText(option.value)))
+      aliases.has(normalizeText(option.text || option.value)) ||
+      (!visibleOnly && aliases.has(normalizeText(option.value)))
     );
     const match = matches[0];
     if (match && matches.length === 1 &&
         field.options.filter((option) => option.value === match.value).length === 1 &&
-        (!country || consistentCountry(raw, match))) {
+        (!country || consistentCountry(raw, match, pageLang))) {
       selectedOptionValue = match.value;
       value = match.text || match.value;
     }

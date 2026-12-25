@@ -41,6 +41,29 @@ describe("option resolution", () => {
     }
   });
 
+  it("checks localised labels before trusting an internal country code", () => {
+    const correction = { profileKey: "addresses[0].country", transform: "none" } as const;
+    for (const text of ["Alemanha", "Unknown"]) {
+      const options = [{ value: "US", text }];
+      expect(recomputePlanEntry({ ...select, options }, QA_PROFILE, "pt-PT", correction))
+        .toMatchObject({ status: "unresolved-option" });
+    }
+    const options = [{ value: "123", text: "Estados Unidos" }];
+    expect(recomputePlanEntry({ ...select, options }, QA_PROFILE, "pt-PT", correction))
+      .toMatchObject({ status: "ready", selectedOptionValue: "123" });
+  });
+
+  it("does not let a hidden option key override a different displayed answer", () => {
+    for (const [profileKey, value, text] of [
+      ["identity.gender", "Non-binary", "Female"],
+      ["custom.department", "Quality Assurance", "Sales"]
+    ] as const) {
+      const field = { ...select, label: null, options: [{ value, text }] };
+      expect(recomputePlanEntry(field, QA_PROFILE, "en", { profileKey, transform: "none" }))
+        .toMatchObject({ status: "unresolved-option" });
+    }
+  });
+
   it("matches visible birthday labels even for zero-based and padded option values", () => {
     const correction = { profileKey: "identity.dateOfBirth", transform: "date:split-month" } as const;
     for (const text of ["April", "abril", "04"]) {

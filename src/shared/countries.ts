@@ -20,16 +20,27 @@ const EN_DISPLAY_NAMES = (() => {
   catch { return null; }
 })();
 
-export function countryIso2(value: string): string {
+export function countryIso2(value: string, lang = "en"): string {
   const trimmed = value.trim();
+  if (!trimmed) return "";
   const upper = trimmed.toUpperCase();
   if (ISO2_CODES.has(upper)) return upper;
   const target = normalize(trimmed);
+  let local: Intl.DisplayNames | undefined;
+  if (lang !== "en") {
+    try {
+      local = new Intl.DisplayNames([lang], { type: "region" });
+    } catch {
+      // Page languages are untrusted. Keep the reviewed and English names.
+    }
+  }
   for (const code of ISO2_CODES) {
     const names = [...Object.values(COUNTRY_NAMES[code] ?? {}), ...(COUNTRY_ALIASES[code] ?? [])];
     if (names.some((name) => normalize(name) === target)) return code;
     const display = EN_DISPLAY_NAMES?.of(code);
     if (display && normalize(display) === target) return code;
+    const translated = local?.of(code);
+    if (translated && normalize(translated) === target) return code;
   }
   return "";
 }
@@ -39,12 +50,23 @@ export function countryName(value: string, lang: string): string {
   if (!iso2) return value;
   const language = lang.toLowerCase().split("-")[0] || "en";
   const explicit = COUNTRY_NAMES[iso2]?.[language];
-  if (explicit) return explicit;
+  if (typeof explicit === "string") return explicit;
   try {
     return new Intl.DisplayNames([language, "en"], { type: "region" }).of(iso2) ?? COUNTRY_NAMES[iso2]?.en ?? value;
   } catch {
     return COUNTRY_NAMES[iso2]?.en ?? value;
   }
+}
+
+export function consistentCountry(value: string, option: { text: string; value: string }, lang = "en"): boolean {
+  const country = countryIso2(value, lang);
+  const label = option.text.trim() || option.value;
+  if (!country) return normalize(value) === normalize(label);
+  // An opaque option ID is fine, but a hidden code alone cannot establish
+  // the visible country or override a conflicting translation.
+  if (countryIso2(label, lang) !== country) return false;
+  const code = countryIso2(option.value, lang);
+  return !code || code === country;
 }
 
 const COUNTRY_ALIASES: Record<string, string[]> = {
@@ -54,7 +76,7 @@ const COUNTRY_ALIASES: Record<string, string[]> = {
 };
 
 export function countryCandidates(value: string, lang: string): string[] {
-  const iso2 = countryIso2(value);
+  const iso2 = countryIso2(value, lang);
   if (!iso2) return [value];
   const candidates = new Set<string>([value, iso2, countryName(iso2, lang), countryName(iso2, "en")]);
   for (const alias of COUNTRY_ALIASES[iso2] ?? []) candidates.add(alias);
