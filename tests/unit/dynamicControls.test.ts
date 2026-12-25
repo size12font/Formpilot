@@ -419,6 +419,52 @@ describe("option safety", () => {
     expect((await attempt).status).toBe("filled");
   });
 
+  it.each([
+    ["42", "Canada", "Canada", "ok"],
+    ["Canada", "Germany", "Canada", "mismatch"],
+    ["Canada", "Canada", "Germany", "mismatch"]
+  ])("verifies the retained combobox answer for ID %s, option %s, button %s", async (id, label, buttonText, status) => {
+    document.body.innerHTML = `
+      <button type="button" role="combobox" aria-controls="choices" aria-label="Country">Select</button>
+      <div role="listbox" id="choices"></div>`;
+    const entry = ready(extractFields()[0]!, "Canada");
+    const button = document.querySelector("button")!;
+    button.onclick = () => {
+      const choice = document.createElement("span");
+      choice.role = "option";
+      choice.dataset.value = id;
+      choice.textContent = "Canada";
+      choice.onclick = () => {
+        choice.setAttribute("aria-selected", "true");
+        choice.textContent = label;
+        button.textContent = buttonText;
+      };
+      document.getElementById("choices")!.append(choice);
+    };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
+    expect(verifyEntries([entry])[0]?.status).toBe(status);
+  });
+
+  it("rechecks a retained menu ID and label even if an editable combobox still shows the expected text", async () => {
+    document.body.innerHTML = `
+      <input role="combobox" aria-controls="choices" aria-label="Country">
+      <div role="listbox" id="choices"><span role="option" data-value="42">Canada</span></div>`;
+    const entry = ready(extractFields()[0]!, "Canada");
+    const input = document.querySelector("input")!;
+    const choice = document.querySelector<HTMLElement>("[role=option]")!;
+    choice.onclick = () => {
+      input.value = "Canada";
+      choice.setAttribute("aria-selected", "true");
+    };
+    expect((await fillEntry(entry, direct)).status).toBe("filled");
+    expect(verifyEntries([entry])[0]?.status).toBe("ok");
+    choice.dataset.value = "43";
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+    choice.dataset.value = "42";
+    choice.textContent = "Germany";
+    expect(verifyEntries([entry])[0]?.status).toBe("mismatch");
+  });
+
   it.each(["another form", "another combobox", "a changed menu", "a duplicate id"])(
     "rejects menu ownership conflicts with %s", async (conflict) => {
       vi.useFakeTimers();

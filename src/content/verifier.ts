@@ -1,4 +1,4 @@
-import { ariaSelection, radioGroupElements, radioLabel, resolveFieldElement } from "./extractor";
+import { ariaSelection, chosenComboboxValue, radioGroupElements, radioLabel, resolveFieldElement } from "./extractor";
 import { domRootFor } from "./domRoots";
 import type {
   FillPlanEntry,
@@ -8,9 +8,20 @@ import type {
 
 interface Checkpoint extends VerifyCheckpoint {
   optionLabel?: string;
+  optionValue?: string;
 }
 
-function readValue(element: Element): Pick<Checkpoint, "actual" | "optionLabel"> {
+function readValue(element: Element, kind: FillPlanEntry["controlKind"]): Pick<Checkpoint, "actual" | "optionLabel" | "optionValue"> {
+  if (kind === "combobox") {
+    const selection = ariaSelection(element);
+    // Menus often disappear after a click. Check whichever evidence remains
+    // without confusing an opaque option ID with the displayed answer.
+    const label = selection?.text ?? element.getAttribute("aria-valuetext");
+    const id = selection?.text !== undefined ? selection.value : element.getAttribute("data-value");
+    const displayed = !element.querySelector("[role='option']") && element.textContent?.trim();
+    const actual = element instanceof HTMLInputElement ? element.value : displayed || label || "";
+    return { actual, ...(label !== null && { optionLabel: label }), ...(id !== null && { optionValue: id }) };
+  }
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox") return { actual: element.checked ? element.value || "true" : "" };
     if (element.type === "radio") {
@@ -37,10 +48,15 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
-function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel }: Checkpoint): boolean {
+function semanticallyEqual(entry: FillPlanEntry, { actual, optionLabel, optionValue }: Checkpoint): boolean {
   // Replacing the options can reuse an ID for a different answer.
   if (entry.selectedOptionValue !== undefined) {
     return actual === entry.selectedOptionValue && optionLabel === entry.value;
+  }
+  if (entry.controlKind === "combobox") {
+    const chosen = chosenComboboxValue(entry.fieldId);
+    if (chosen !== undefined && optionValue !== undefined && chosen !== optionValue) return false;
+    if (optionLabel !== undefined && normalizeText(optionLabel) !== normalizeText(entry.value)) return false;
   }
   if (/[\r\n]/.test(entry.value) || /[\r\n]/.test(actual)) {
     return actual.replace(/\r\n?/g, "\n") === entry.value.replace(/\r\n?/g, "\n");
@@ -83,7 +99,7 @@ function checkpoint(entry: FillPlanEntry, phase: VerifyCheckpoint["phase"]): Che
   if (!element?.isConnected) {
     return { phase, actual: "", connected: false, valid: false };
   }
-  const value = readValue(element);
+  const value = readValue(element, entry.controlKind);
   const state = validity(element);
   return {
     phase,

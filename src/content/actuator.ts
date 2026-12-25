@@ -4,6 +4,7 @@ import {
   nativeOptions,
   protectedOptionReason,
   radioOptions,
+  rememberComboboxChoice,
   resolveFieldElement
 } from "./extractor";
 import { domRootFor } from "./domRoots";
@@ -175,6 +176,7 @@ async function fillCombobox(element: HTMLElement, entry: FillPlanEntry, options:
   const option = choose(entry, ariaOptions(element));
   // Enter may submit the form. An unresolved menu always stays manual.
   if (!option) return false;
+  rememberComboboxChoice(entry.fieldId, option);
   option.click();
   return true;
 }

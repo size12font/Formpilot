@@ -51,6 +51,7 @@ const snapshotByFieldId = new Map<string, {
   descriptor: FieldDescriptor;
   owner: Element | null;
   menuId: string | null;
+  chosenValue?: string;
 }>();
 
 function composedParent(element: Element): Element | null {
@@ -219,6 +220,17 @@ function ownedOptions(element: Element): HTMLElement[] {
 
 function ariaOptionValue(option: HTMLElement): string {
   return option.getAttribute("data-value") || option.getAttribute("aria-label") || option.textContent?.trim() || "";
+}
+
+// Delayed menus have no option ID at preview time. Keep the ID we clicked
+// in this document only, with the same lifetime as its extracted field.
+export function rememberComboboxChoice(fieldId: string, option: HTMLElement): void {
+  const snapshot = snapshotByFieldId.get(fieldId);
+  if (snapshot) snapshot.chosenValue = ariaOptionValue(option);
+}
+
+export function chosenComboboxValue(fieldId: string): string | undefined {
+  return snapshotByFieldId.get(fieldId)?.chosenValue;
 }
 
 function ariaOptionText(option: HTMLElement): string {

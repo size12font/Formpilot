@@ -1,4 +1,44 @@
-import { test, expect } from "./fixtures";
+import { test, expect, fill } from "./fixtures";
+
+test("verifies an opaque combobox ID and detects a selected answer that changes later", async ({ openTarget, extensionId }) => {
+  const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/aria/combobox.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form>
+      <button type="button" role="combobox" aria-label="Country" aria-controls="first">Select</button>
+      <div role="listbox" id="first"></div>
+      <input role="combobox" aria-label="Country" aria-controls="second">
+      <div role="listbox" id="second"></div>
+    </form>`;
+    for (const control of document.querySelectorAll<HTMLElement>("[role=combobox]")) {
+      control.onclick = () => {
+        const menu = document.getElementById(control.getAttribute("aria-controls")!)!;
+        menu.innerHTML = '<span role="option" data-value="42">United States</span>';
+        const choice = menu.querySelector("span")!;
+        choice.onclick = () => {
+          choice.setAttribute("aria-selected", "true");
+          if (control instanceof HTMLInputElement) {
+            control.value = "United States";
+            setTimeout(() => { choice.textContent = "Germany"; }, 800);
+          } else control.textContent = "United States";
+        };
+      };
+    }
+  });
+  const popup = await page.context().newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${tabId}`);
+  await popup.getByRole("button", { name: "Preview this form" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Preview ready.");
+  await fill(page, 2, "Verified 1 of 2.");
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  await cdp.detach();
+  const statuses = nodes.filter((node) => node.role?.value === "checkbox" && node.name?.value === "Country")
+    .map((node) => node.description?.value);
+  expect(statuses).toEqual(["Filled", "Value changed"]);
+  await expect(page.locator("button[role=combobox]")).toHaveText("United States");
+  await expect(page.locator("input")).toHaveValue("United States");
+  await expect(page.locator("#second [aria-selected=true]")).toHaveText("Germany");
+});
 
 test("scopes complex stack forms and keeps protected controls manual", async ({ openTarget, extensionId }) => {
   const { page, tabId } = await openTarget("http://127.0.0.1:8765/fixtures/stacks/complex.html");
