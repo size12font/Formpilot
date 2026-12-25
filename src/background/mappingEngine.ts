@@ -18,8 +18,7 @@ const DATE_MDY = /\b(mm[./-]?dd|month)\b/i;
 const PHONE_NATIONAL_PART_TRANSFORMS = [
   "phone:national-part-1",
   "phone:national-part-2",
-  "phone:national-part-3",
-  "phone:national-part-4"
+  "phone:national-part-3"
 ] as const;
 
 function normalizedText(...parts: Array<string | null | undefined>): string {
@@ -84,82 +83,47 @@ function explicitCountryCodeField(field: FieldDescriptor): boolean {
     has(text, /(^|\s)\+(\s|$)/);
 }
 
-function shouldSplitPhoneRun(
-  run: Array<{ field: FieldDescriptor; candidate: MappingCandidate }>
-): boolean {
-  // Proximity alone does not turn home, mobile and work numbers into segments.
-  return (run.length === 3 || run.length === 4) &&
-    run.every(({ field }) => field.maxLength !== undefined && field.maxLength <= 4);
-}
-
 function refinePhoneCandidates(
   fields: FieldDescriptor[],
   candidates: MappingCandidate[],
-  keys: string[]
+  keys: string[],
+  profile: Profile
 ): MappingCandidate[] {
   const next = [...candidates];
   let index = 0;
-
   while (index < fields.length) {
-    const current = next[index];
-    if (!current || !isPhoneCandidate(current)) {
-      index += 1;
-      continue;
-    }
-
     const start = index;
-    while (index < fields.length) {
-      const candidate = next[index];
-      if (!candidate || !isPhoneCandidate(candidate)) break;
-      index += 1;
-    }
-    const run: Array<{
-      field: FieldDescriptor;
-      candidate: MappingCandidate;
-      candidateIndex: number;
-    }> = [];
-    for (let runIndex = start; runIndex < index; runIndex += 1) {
-      const field = fields[runIndex];
-      const candidate = next[runIndex];
-      if (field && candidate) run.push({ field, candidate, candidateIndex: runIndex });
-    }
+    const first = candidates[index++]!;
+    if (!isPhoneCandidate(first)) continue;
+    while (index < fields.length && isPhoneCandidate(candidates[index]!)) index++;
 
-    if (!shouldSplitPhoneRun(run)) continue;
-
-    const firstRunItem = run[0]!;
-    const phoneIndex = profileIndex(firstRunItem.candidate.profileKey, "contact\\.phones") ?? 0;
+    // Only split a complete 3-3-3 or 3-3-4 national number. A fourth
+    // short box is not a calling code without an explicit hint.
+    const hasCode = explicitCountryCodeField(fields[start]!);
+    const nationalStart = hasCode ? start + 1 : start;
+    if (index - nationalStart !== 3) continue;
+    const phoneIndex = profileIndex(first.profileKey, "contact\\.phones")!;
     const numberKey = keyForIndexedField(keys, "contact.phones", phoneIndex, "number");
-    const countryCodeKey = keyForIndexedField(keys, "contact.phones", phoneIndex, "countryCode");
-    if (!numberKey) continue;
+    if (!numberKey || candidates.slice(nationalStart, index).some((part) => part.profileKey !== numberKey)) continue;
+    const digits = transformProfileValue(profile, numberKey, "phone:national-digits").value;
+    if (!/^\d{9,10}$/.test(digits) ||
+        fields[nationalStart]!.maxLength !== 3 ||
+        fields[nationalStart + 1]!.maxLength !== 3 ||
+        fields[nationalStart + 2]!.maxLength !== digits.length - 6) continue;
 
-    const usesCountryCode =
-      Boolean(countryCodeKey) && (run.length >= 4 || explicitCountryCodeField(firstRunItem.field));
-    const nationalStart = usesCountryCode ? 1 : 0;
-
-    if (usesCountryCode && countryCodeKey) {
-      const first = firstRunItem;
-      next[first.candidateIndex] = {
-        ...first.candidate,
-        profileKey: countryCodeKey,
-        transform: "phone:country-code-digits",
-        confidence: Math.max(first.candidate.confidence, 0.92)
-      };
+    if (hasCode) {
+      const codeKey = keyForIndexedField(keys, "contact.phones", phoneIndex, "countryCode");
+      const codeLimit = fields[start]!.maxLength;
+      if (!codeKey || codeLimit === undefined || codeLimit > 4 ||
+          !transformProfileValue(profile, codeKey, "phone:country-code-digits", fields[start]).value) continue;
+      next[start] = { ...first, profileKey: codeKey, transform: "phone:country-code-digits" };
     }
 
-    run.slice(nationalStart).forEach((item, partIndex) => {
-      const transform =
-        PHONE_NATIONAL_PART_TRANSFORMS[
-          Math.min(partIndex, PHONE_NATIONAL_PART_TRANSFORMS.length - 1)
-        ] ?? "phone:national-part-4";
-      next[item.candidateIndex] = {
-        ...item.candidate,
-        profileKey: numberKey,
-        transform,
-        confidence: Math.max(item.candidate.confidence, 0.92)
-      };
+    PHONE_NATIONAL_PART_TRANSFORMS.forEach((transform, part) => {
+      const target = nationalStart + part;
+      next[target] = { ...candidates[target]!, transform };
     });
   }
-
   return next;
 }
 
@@ -269,7 +233,8 @@ function refineAddressCandidates(
 function refineCandidates(
   fields: FieldDescriptor[],
   candidates: MappingCandidate[],
-  keys: string[]
+  keys: string[],
+  profile: Profile
 ): MappingCandidate[] {
   const scoped = new Map<string, number[]>();
   fields.forEach((field, index) => {
@@ -285,7 +250,7 @@ function refineCandidates(
     const scopedCandidates = indexes.map((index) => candidates[index]!).filter(Boolean);
     const refined = refineAddressCandidates(
       scopedFields,
-      refinePhoneCandidates(scopedFields, scopedCandidates, keys),
+      refinePhoneCandidates(scopedFields, scopedCandidates, keys, profile),
       keys
     );
     indexes.forEach((originalIndex, scopedIndex) => {
@@ -386,6 +351,7 @@ function candidateForField(
     candidateFromText(field, normalizedText(field.name, field.domId, field.type)) ??
     candidateFromText(field, normalizedText(field.nearbyText, field.sectionHeading));
   if (suggestion && (suggestion.confidence < 0.5 || suggestion.profileKey === "SKIP")) return skip;
+  if (!candidate && suggestion?.transform.startsWith("phone:national-part-")) return skip;
   const match = candidate ?? suggestion;
   if (!match || !keys.includes(match.profileKey)) return skip;
   if (suggestion && suggestion.profileKey !== match.profileKey) return skip;
@@ -630,7 +596,7 @@ export async function createFillPlan(options: {
   const resolvedCandidates = options.fields.map((field) =>
     candidateForField(field, profileKeys, suggestions.get(field.id))
   );
-  const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys);
+  const refinedCandidates = refineCandidates(options.fields, resolvedCandidates, profileKeys, options.profile);
 
   // Saved corrections come from a reviewed preview. Do not reinterpret them
   // as guesses about a neighbouring address or phone number.

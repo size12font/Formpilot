@@ -119,6 +119,20 @@ describe("deterministic field matching", () => {
     expect(result.map((entry) => entry.transform)).toEqual(Array(3).fill("phone:national"));
   });
 
+  it("splits only a complete national number that fits every box", async () => {
+    const boxes = (sizes: number[]) => sizes.map((maxLength) => ({ type: "tel", label: "Phone", maxLength }));
+    const valid = await entries(boxes([3, 3, 4]));
+    expect(valid.map((entry) => entry.value)).toEqual(["202", "555", "0147"]);
+    for (const widths of [[3, 3, 3], [2, 4, 4], [3, 3, 3, 4]]) {
+      const result = await entries(boxes(widths));
+      expect(result.every((entry) => entry.status !== "ready")).toBe(true);
+    }
+    const profile = structuredClone(QA_PROFILE);
+    profile.contact.phones[0] = { label: "mobile", countryCode: "+55", number: "11987654321" };
+    const tooLong = await entries(boxes([3, 3, 4]), profile);
+    expect(tooLong.every((entry) => entry.status !== "ready")).toBe(true);
+  });
+
   it("uses explicit birthday tokens and honors the requested date order", async () => {
     const result = await entries([
       { autocomplete: "bday-day" },

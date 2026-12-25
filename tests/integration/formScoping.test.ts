@@ -18,6 +18,19 @@ function phone(id: string, formKey: string): FieldDescriptor {
 }
 
 describe("form scoping", () => {
+  it("does not assemble a number from short boxes in different forms or frames", async () => {
+    const boxes = [3, 3, 4].map((maxLength, index) => ({
+      ...phone(String(index), "shared"), maxLength
+    }));
+    for (const scope of [{ formKey: "other" }, { frameId: 2 }]) {
+      const plan = await createFillPlan({
+        profile: QA_PROFILE, url: "https://example.test/forms", pageLang: "en", pageTitle: "Forms",
+        fields: boxes.map((box, index) => index === 2 ? { ...box, ...scope } : box)
+      });
+      expect(plan.entries.every((entry) => entry.status !== "ready")).toBe(true);
+    }
+  });
+
   it("does not split adjacent phone fields across forms", async () => {
     const plan = await createFillPlan({
       profile: QA_PROFILE,

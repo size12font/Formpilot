@@ -76,6 +76,8 @@ export async function saveMappings(
   for (const correction of corrections) {
     const field = fields.find((candidate) => candidate.id === correction.fieldId);
     if (!field || correction.profileKey === "SKIP") continue;
+    // Segment widths must be checked against the current number on every scan.
+    if (source === "verified-auto" && correction.transform.startsWith("phone:national-part-")) continue;
     mappings.push({
       fieldKey: await sha256Hex(fieldKey(field)),
       occurrence: field.occurrence ?? field.ref?.occurrence ?? 0,

@@ -99,6 +99,21 @@ describe("cache v2", () => {
     }
   });
 
+  it("replans split numbers when the saved phone changes", async () => {
+    const url = "https://example.test/phone";
+    const fields = [3, 3, 4].map((maxLength, index) => ({
+      ...field, type: "tel", label: "Phone", name: "phone", id: String(index), occurrence: index, maxLength
+    }));
+    const options = { fields, profile: structuredClone(QA_PROFILE), url, pageLang: "en", pageTitle: "Contact" };
+    const first = await createFillPlan(options);
+    expect(first.entries.map((row) => row.value)).toEqual(["202", "555", "0147"]);
+    await saveVerifiedMappings(first.signature, fields, first.entries, first.entries.map(({ fieldId, value }) => ({
+      fieldId, status: "ok", expected: value, actual: value
+    })));
+    options.profile.contact.phones[0] = { label: "mobile", countryCode: "+55", number: "11987654321" };
+    expect((await createFillPlan(options)).entries.every((row) => row.status !== "ready")).toBe(true);
+  });
+
   it("does not store failed verification", async () => {
     await saveVerifiedMappings("signature", [field], [entry], [
       { fieldId: "email", status: "cleared", expected: entry.value, actual: "" }
